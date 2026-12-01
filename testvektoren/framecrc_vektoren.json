@@ -1,0 +1,22 @@
+[
+ {
+  "fall": "in.mp4 ab 3.3",
+  "ausgabe": "  Duration: 00:00:10.00, start: 0.000000, bitrate: 885 kb/s\n#tb 0: 1/15360\n0,      29696,      30720,      512,    10443, 0x443d3d77",
+  "start": 2.0
+ },
+ {
+  "fall": "dash.ts ab 0.3",
+  "ausgabe": "  Duration: 00:00:20.02, start: 1.400000, bitrate: 1010 kb/s\n#tb 0: 1/90000\n0,     217920,     217920,     3000,     9366, 0x191263e7, S=1,        1",
+  "start": 1.021
+ },
+ {
+  "fall": "gop10.mp4 ab 12",
+  "ausgabe": "  Duration: 00:00:30.02, start: 1.478000, bitrate: 867 kb/s\n#tb 0: 1/15360\n0,     175616,     176640,      512,    10594, 0x45f5ca35",
+  "start": 10.022
+ },
+ {
+  "fall": "unlesbar",
+  "ausgabe": "Error opening input",
+  "start": null
+ }
+]

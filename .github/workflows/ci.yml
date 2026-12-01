@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  test:
+    name: Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets
+      - run: cargo test --workspace
+
+  ziele:
+    name: Bauen für ${{ matrix.ziel }}
+    strategy:
+      fail-fast: false
+      matrix:
+        ziel: [wasm32-unknown-unknown, aarch64-linux-android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.ziel }}
+      - uses: Swatinem/rust-cache@v2
+      # Nur die plattformfreien Bibliotheken; Kommandozeile und Python-Hülle sind dort nicht gedacht.
+      - run: cargo check --target ${{ matrix.ziel }} --workspace --exclude dc-cli --lib

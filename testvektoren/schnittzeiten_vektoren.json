@@ -1,0 +1,74 @@
+[
+ {
+  "in": 3.3,
+  "out": 7.7,
+  "dauer": 10,
+  "ext": "mp4",
+  "ss": 3.3,
+  "t": 4.9,
+  "fall": "Mitte: 0,5 s Nachlauf"
+ },
+ {
+  "in": 3.3,
+  "out": 10,
+  "dauer": 10,
+  "ext": "mp4",
+  "ss": 3.3,
+  "t": null,
+  "fall": "bis zum Ende: ohne Länge"
+ },
+ {
+  "in": 3.3,
+  "out": 9.2,
+  "dauer": 10,
+  "ext": "mp4",
+  "ss": 3.3,
+  "t": null,
+  "fall": "knapp vor dem Ende zählt als Ende"
+ },
+ {
+  "in": 3.3,
+  "out": 8.9,
+  "dauer": 10,
+  "ext": "mp4",
+  "ss": 3.3,
+  "t": 6.1,
+  "fall": "mehr als 1 s vor dem Ende"
+ },
+ {
+  "in": 3.3,
+  "out": 7.7,
+  "dauer": null,
+  "ext": "mp4",
+  "ss": 3.3,
+  "t": 4.9,
+  "fall": "Dauer unbekannt"
+ },
+ {
+  "in": 0,
+  "out": 5,
+  "dauer": 20,
+  "ext": "mov",
+  "ss": 0,
+  "t": 5.5,
+  "fall": "ab Anfang: ohne -ss"
+ },
+ {
+  "in": 3.3,
+  "out": 15,
+  "dauer": 20,
+  "ext": "ts",
+  "ss": 0.3,
+  "t": 15.2,
+  "fall": "TS: 3 s Vorlauf"
+ },
+ {
+  "in": 1.5,
+  "out": 20,
+  "dauer": 20,
+  "ext": "M2TS",
+  "ss": 0,
+  "t": null,
+  "fall": "TS: Vorlauf nicht unter 0, bis Ende"
+ }
+]
