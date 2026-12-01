@@ -1,0 +1,19 @@
+[package]
+name = "dc-schnitt"
+description = "Zeiten für verlustfreien Zuschnitt (Grundsatz „im Zweifel länger“), framecrc-Auswertung, Zeitleiste über mehrere Dateien"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+regex.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

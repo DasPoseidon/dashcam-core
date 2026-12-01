@@ -1,0 +1,395 @@
+{
+ "einzel": [
+  {
+   "name": "2025_1107_183328_34064T.MP4",
+   "base": "2025_1107_183328_34064T",
+   "ort": "",
+   "aufnahme": "20251107183328",
+   "teil": null,
+   "rolle": "Tele"
+  },
+  {
+   "name": "2025_1107_183328_34064F.MP4",
+   "base": "2025_1107_183328_34064F",
+   "ort": "",
+   "aufnahme": "20251107183328",
+   "teil": null,
+   "rolle": "Front"
+  },
+  {
+   "name": "2025_1107_183328_34064R.MP4",
+   "base": "2025_1107_183328_34064R",
+   "ort": "",
+   "aufnahme": "20251107183328",
+   "teil": null,
+   "rolle": "Heck"
+  },
+  {
+   "name": "20240315_120000_I.mp4",
+   "base": "20240315_120000_I",
+   "ort": "",
+   "aufnahme": "20240315120000",
+   "teil": null,
+   "rolle": "Innen"
+  },
+  {
+   "name": "Fahrt Tele.mp4",
+   "base": "Fahrt Tele",
+   "ort": "",
+   "aufnahme": null,
+   "teil": null,
+   "rolle": "Tele"
+  },
+  {
+   "name": "Telefonat beim Fahren.mp4",
+   "base": "Telefonat beim Fahren",
+   "ort": "",
+   "aufnahme": null,
+   "teil": null,
+   "rolle": ""
+  },
+  {
+   "name": "A2 Bielefeld Front.webm",
+   "base": "A2 Bielefeld Front",
+   "ort": "A2",
+   "aufnahme": null,
+   "teil": null,
+   "rolle": "Front"
+  },
+  {
+   "name": "heck.webm",
+   "base": "heck",
+   "ort": "",
+   "aufnahme": null,
+   "teil": null,
+   "rolle": "Heck"
+  },
+  {
+   "name": "Innenraum.mov",
+   "base": "Innenraum",
+   "ort": "",
+   "aufnahme": null,
+   "teil": null,
+   "rolle": "Innen"
+  },
+  {
+   "name": "Hauptstraße Unfall.mp4",
+   "base": "Hauptstraße Unfall",
+   "ort": "Hauptstraße",
+   "aufnahme": null,
+   "teil": null,
+   "rolle": ""
+  },
+  {
+   "name": "Bahnhofstr. Drängler.mp4",
+   "base": "Bahnhofstr. Drängler",
+   "ort": "",
+   "aufnahme": null,
+   "teil": null,
+   "rolle": ""
+  },
+  {
+   "name": "auf der A2 bei Bielefeld.mp4",
+   "base": "auf der A2 bei Bielefeld",
+   "ort": "A2",
+   "aufnahme": null,
+   "teil": null,
+   "rolle": ""
+  },
+  {
+   "name": "B64_Paderborn_Kreisverkehr.mp4",
+   "base": "B64_Paderborn_Kreisverkehr",
+   "ort": "B64",
+   "aufnahme": null,
+   "teil": null,
+   "rolle": ""
+  },
+  {
+   "name": "Am_Marktplatz.mp4",
+   "base": "Am_Marktplatz",
+   "ort": "Marktplatz",
+   "aufnahme": null,
+   "teil": null,
+   "rolle": ""
+  },
+  {
+   "name": "Lindenstrasse.mp4",
+   "base": "Lindenstrasse",
+   "ort": "Lindenstraße",
+   "aufnahme": null,
+   "teil": null,
+   "rolle": ""
+  },
+  {
+   "name": "Vorfahrt missachtet (2).mp4",
+   "base": "Vorfahrt missachtet (2)",
+   "ort": "",
+   "aufnahme": null,
+   "teil": {
+    "base": "vorfahrt missachtet (",
+    "part": 2
+   },
+   "rolle": ""
+  },
+  {
+   "name": "Vorfahrt missachtet (1).mp4",
+   "base": "Vorfahrt missachtet (1)",
+   "ort": "",
+   "aufnahme": null,
+   "teil": {
+    "base": "vorfahrt missachtet (",
+    "part": 1
+   },
+   "rolle": ""
+  },
+  {
+   "name": "Fahrt_01.mp4",
+   "base": "Fahrt_01",
+   "ort": "",
+   "aufnahme": null,
+   "teil": {
+    "base": "fahrt",
+    "part": 1
+   },
+   "rolle": ""
+  },
+  {
+   "name": "Fahrt_02.mp4",
+   "base": "Fahrt_02",
+   "ort": "",
+   "aufnahme": null,
+   "teil": {
+    "base": "fahrt",
+    "part": 2
+   },
+   "rolle": ""
+  },
+  {
+   "name": "Fahrt-3.mp4",
+   "base": "Fahrt-3",
+   "ort": "",
+   "aufnahme": null,
+   "teil": {
+    "base": "fahrt",
+    "part": 3
+   },
+   "rolle": ""
+  },
+  {
+   "name": "Clip.mp4",
+   "base": "Clip",
+   "ort": "",
+   "aufnahme": null,
+   "teil": null,
+   "rolle": ""
+  },
+  {
+   "name": "Ölspur auf der Ringstraße.MP4",
+   "base": "Ölspur auf der Ringstraße",
+   "ort": "Ringstraße",
+   "aufnahme": null,
+   "teil": null,
+   "rolle": ""
+  },
+  {
+   "name": "ÜBERHOLER Teil 2.mp4",
+   "base": "ÜBERHOLER Teil 2",
+   "ort": "",
+   "aufnahme": null,
+   "teil": {
+    "base": "überholer teil",
+    "part": 2
+   },
+   "rolle": ""
+  },
+  {
+   "name": "Überholer Teil 1.mp4",
+   "base": "Überholer Teil 1",
+   "ort": "",
+   "aufnahme": null,
+   "teil": {
+    "base": "überholer teil",
+    "part": 1
+   },
+   "rolle": ""
+  },
+  {
+   "name": "12345.mp4",
+   "base": "12345",
+   "ort": "",
+   "aufnahme": null,
+   "teil": null,
+   "rolle": ""
+  },
+  {
+   "name": "video.tar.gz",
+   "base": "video.tar",
+   "ort": "",
+   "aufnahme": null,
+   "teil": null,
+   "rolle": ""
+  },
+  {
+   "name": "kein punkt",
+   "base": "kein punkt",
+   "ort": "",
+   "aufnahme": null,
+   "teil": null,
+   "rolle": ""
+  },
+  {
+   "name": "",
+   "base": "",
+   "ort": "",
+   "aufnahme": null,
+   "teil": null,
+   "rolle": ""
+  },
+  {
+   "name": "A100.mp4",
+   "base": "A100",
+   "ort": "A100",
+   "aufnahme": null,
+   "teil": {
+    "base": "a",
+    "part": 100
+   },
+   "rolle": ""
+  },
+  {
+   "name": "IMG_0042.MOV",
+   "base": "IMG_0042",
+   "ort": "",
+   "aufnahme": null,
+   "teil": {
+    "base": "img",
+    "part": 42
+   },
+   "rolle": ""
+  }
+ ],
+ "gruppen": [
+  {
+   "items": [
+    {
+     "id": 1,
+     "name": "2025_1107_183328_34064T.MP4"
+    },
+    {
+     "id": 2,
+     "name": "2025_1107_183328_34064F.MP4"
+    },
+    {
+     "id": 3,
+     "name": "2025_1107_183328_34064R.MP4"
+    },
+    {
+     "id": 4,
+     "name": "Vorfahrt missachtet (2).mp4"
+    },
+    {
+     "id": 5,
+     "name": "Vorfahrt missachtet (1).mp4"
+    },
+    {
+     "id": 6,
+     "name": "Fahrt_01.mp4"
+    },
+    {
+     "id": 7,
+     "name": "Fahrt_02.mp4"
+    },
+    {
+     "id": 8,
+     "name": "Fahrt-3.mp4"
+    },
+    {
+     "id": 9,
+     "name": "Clip.mp4"
+    },
+    {
+     "id": 10,
+     "name": "Ölspur auf der Ringstraße.MP4"
+    },
+    {
+     "id": 11,
+     "name": "ÜBERHOLER Teil 2.mp4"
+    },
+    {
+     "id": 12,
+     "name": "Überholer Teil 1.mp4"
+    }
+   ],
+   "ergebnis": {
+    "perspectives": [
+     [
+      {
+       "id": 1,
+       "role": "Tele"
+      },
+      {
+       "id": 2,
+       "role": "Front"
+      },
+      {
+       "id": 3,
+       "role": "Heck"
+      }
+     ]
+    ],
+    "splits": [
+     [
+      {
+       "id": 5,
+       "part": 1
+      },
+      {
+       "id": 4,
+       "part": 2
+      }
+     ],
+     [
+      {
+       "id": 6,
+       "part": 1
+      },
+      {
+       "id": 7,
+       "part": 2
+      },
+      {
+       "id": 8,
+       "part": 3
+      }
+     ],
+     [
+      {
+       "id": 12,
+       "part": 1
+      },
+      {
+       "id": 11,
+       "part": 2
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "items": [
+    {
+     "id": 1,
+     "name": "A.mp4"
+    },
+    {
+     "id": 2,
+     "name": "B.mp4"
+    }
+   ],
+   "ergebnis": {
+    "perspectives": [],
+    "splits": []
+   }
+  }
+ ]
+}

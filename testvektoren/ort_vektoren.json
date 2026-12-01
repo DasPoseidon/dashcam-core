@@ -1,0 +1,144 @@
+{
+ "beschreibung": "Testvektoren für die Ort-Regel „Straße; Ort\": Zerlegen, Zusammensetzen, Dateiname des Straßenschilds.",
+ "split": [
+  {
+   "ein": "B64; Paderborn",
+   "strasse": "B64",
+   "ort": "Paderborn"
+  },
+  {
+   "ein": "  B64 ;  Paderborn  ",
+   "strasse": "B64",
+   "ort": "Paderborn"
+  },
+  {
+   "ein": "Hauptstraße; Aschaffenburg",
+   "strasse": "Hauptstraße",
+   "ort": "Aschaffenburg"
+  },
+  {
+   "ein": "A3;",
+   "strasse": "A3",
+   "ort": null
+  },
+  {
+   "ein": "; Köln",
+   "strasse": null,
+   "ort": "Köln"
+  },
+  {
+   "ein": "A1; Bremen; Nord",
+   "strasse": "A1",
+   "ort": "Bremen; Nord"
+  },
+  {
+   "ein": "A1 bei Bremen",
+   "strasse": "A1",
+   "ort": "bei Bremen"
+  },
+  {
+   "ein": "B 64 Paderborn",
+   "strasse": "B64",
+   "ort": "Paderborn"
+  },
+  {
+   "ein": "A58 Niederlande",
+   "strasse": "A58",
+   "ort": "Niederlande"
+  },
+  {
+   "ein": "Paderborn, B64",
+   "strasse": "B64",
+   "ort": "Paderborn"
+  },
+  {
+   "ein": "Hauptstraße, Aschaffenburg",
+   "strasse": "Hauptstraße",
+   "ort": "Aschaffenburg"
+  },
+  {
+   "ein": "Bahnhofstr. Köln",
+   "strasse": "Bahnhofstraße",
+   "ort": "Köln"
+  },
+  {
+   "ein": "L3095 Hösbach",
+   "strasse": "L3095",
+   "ort": "Hösbach"
+  },
+  {
+   "ein": "Düsseldorf",
+   "strasse": null,
+   "ort": "Düsseldorf"
+  },
+  {
+   "ein": "BS Paderborn",
+   "strasse": null,
+   "ort": "BS Paderborn"
+  },
+  {
+   "ein": "A7",
+   "strasse": "A7",
+   "ort": null
+  },
+  {
+   "ein": "",
+   "strasse": null,
+   "ort": null
+  },
+  {
+   "ein": null,
+   "strasse": null,
+   "ort": null
+  }
+ ],
+ "join": [
+  {
+   "strasse": "B64",
+   "ort": "Paderborn",
+   "aus": "B64; Paderborn"
+  },
+  {
+   "strasse": "B64",
+   "ort": null,
+   "aus": "B64"
+  },
+  {
+   "strasse": null,
+   "ort": "Paderborn",
+   "aus": "Paderborn"
+  },
+  {
+   "strasse": "  ",
+   "ort": " Köln ",
+   "aus": "Köln"
+  },
+  {
+   "strasse": null,
+   "ort": null,
+   "aus": ""
+  }
+ ],
+ "schild": [
+  {
+   "strasse": "B64",
+   "datei": "B64"
+  },
+  {
+   "strasse": "A 3",
+   "datei": "A3"
+  },
+  {
+   "strasse": "b 64",
+   "datei": "B64"
+  },
+  {
+   "strasse": "Hauptstraße",
+   "datei": null
+  },
+  {
+   "strasse": "L3095",
+   "datei": "L3095"
+  }
+ ]
+}
