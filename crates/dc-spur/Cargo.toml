@@ -1,0 +1,17 @@
+[package]
+name = "dc-spur"
+description = "GPS-Spur eines Clips: Einheiten erkennen, Tempo glätten, Verleser und Positionssprünge entfernen, Korrekturen"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+dc-begleit.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
