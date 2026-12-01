@@ -12,12 +12,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "dc-begleit"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "dc-format"
+version = "0.1.0"
+dependencies = [
+ "dc-begleit",
+ "dc-io",
+ "dc-mp4",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "dc-heuristik"
 version = "0.1.0"
 dependencies = [
  "regex",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "dc-io"
+version = "0.1.0"
+
+[[package]]
+name = "dc-mp4"
+version = "0.1.0"
+dependencies = [
+ "dc-io",
 ]
 
 [[package]]
