@@ -109,7 +109,8 @@ pub fn block_lesen(b: &[u8]) -> Option<NovatekPunkt> {
                 return None;
             }
             (Variante::A119v3, 0x10, richtung(40)?, f32le(b, 0x2c)?, f32le(b, 0x30)?, f32le(b, 0x34)?, f32le(b, 0x38)?)
-        } else if let Some(r) = richtung(0x48) {
+        } else {
+            let r = richtung(0x48)?;
             let (mut lat, mut lon) = (f32le(b, 0x4c)?, f32le(b, 0x50)?);
             // Manche Kameras (Transcend) speichern zusätzlich genauere double-Werte
             if let (Some(l2), Some(o2)) = (f64le(b, 0x70), f64le(b, 0x80))
@@ -119,8 +120,6 @@ pub fn block_lesen(b: &[u8]) -> Option<NovatekPunkt> {
                 (lat, lon) = (l2, o2);
             }
             (Variante::A119s, 0x30, r, lat, lon, f32le(b, 0x54)?, f32le(b, 0x58)?)
-        } else {
-            return None;
         };
     let w = |k: usize| u32le(b, basis_zeit + 4 * k);
     let (stunde, minute, sekunde, jahr, monat, tag) = (w(0)?, w(1)?, w(2)?, w(3)?, w(4)?, w(5)?);
