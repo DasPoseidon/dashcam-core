@@ -1,0 +1,89 @@
+{
+ "beschreibung": "Erwartete GPS-Punkte der synthetischen Novatek-Testclips (werkzeuge/testdaten/novatek_testclip.py); null = Block ohne GPS-Fix.",
+ "a119s": [
+  {
+   "zeit": "2026-03-14T09:26:50Z",
+   "lat": 50.8,
+   "lon": 7.1,
+   "kmh": 55.56,
+   "kurs": 80.0,
+   "beschleunigung": null
+  },
+  {
+   "zeit": "2026-03-14T09:26:51Z",
+   "lat": 50.8001220703125,
+   "lon": 7.100180053710938,
+   "kmh": 58.338,
+   "kurs": 81.0,
+   "beschleunigung": null
+  },
+  {
+   "zeit": "2026-03-14T09:26:52Z",
+   "lat": 50.800236002604166,
+   "lon": 7.100360107421875,
+   "kmh": 61.116,
+   "kurs": 82.0,
+   "beschleunigung": null
+  },
+  null,
+  {
+   "zeit": "2026-03-14T09:26:54Z",
+   "lat": 50.800480143229166,
+   "lon": 7.10072021484375,
+   "kmh": 66.672,
+   "kurs": 84.0,
+   "beschleunigung": null
+  }
+ ],
+ "a129": [
+  {
+   "zeit": "2026-03-14T09:26:50Z",
+   "lat": -50.8,
+   "lon": -7.1,
+   "kmh": 55.56,
+   "kurs": 80.0,
+   "beschleunigung": [
+    0.0,
+    -0.5,
+    1.0
+   ]
+  },
+  {
+   "zeit": "2026-03-14T09:26:51Z",
+   "lat": -50.7998779296875,
+   "lon": -7.100180053710938,
+   "kmh": 58.338,
+   "kurs": 81.0,
+   "beschleunigung": [
+    0.25,
+    -0.5,
+    1.0
+   ]
+  },
+  {
+   "zeit": "2026-03-14T09:26:52Z",
+   "lat": -50.799763997395836,
+   "lon": -7.100360107421875,
+   "kmh": 61.116,
+   "kurs": 82.0,
+   "beschleunigung": [
+    0.5,
+    -0.5,
+    1.0
+   ]
+  },
+  null,
+  {
+   "zeit": "2026-03-14T09:26:54Z",
+   "lat": -50.799519856770836,
+   "lon": -7.10072021484375,
+   "kmh": 66.672,
+   "kurs": 84.0,
+   "beschleunigung": [
+    1.0,
+    -0.5,
+    1.0
+   ]
+  }
+ ]
+}
