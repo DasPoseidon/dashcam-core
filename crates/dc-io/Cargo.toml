@@ -1,0 +1,12 @@
+[package]
+name = "dc-io"
+description = "Lesen über Byte-Bereiche: Dateien, Speicher, später Android-Speicherzugriff und HTTP-Range – ohne große Videos ganz zu laden"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,11 @@
+//! Leser für herstellerspezifische Telemetrie und Ereignisse.
+//!
+//! - [`tesla`]: Telemetrie je Videobild aus SEI-NAL-Einheiten (ab Firmware 2025.44.25, HW3+).
+
+pub mod tesla;
+
+/// Rundet auf `stellen` Nachkommastellen.
+pub(crate) fn runden(x: f64, stellen: i32) -> f64 {
+    let f = 10f64.powi(stellen);
+    (x * f).round() / f
+}
