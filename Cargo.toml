@@ -15,6 +15,7 @@ publish = false
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 regex = "1"
+fancy-regex = "0.20"
 dc-io = { path = "crates/dc-io" }
 dc-mp4 = { path = "crates/dc-mp4" }
 dc-format = { path = "crates/dc-format" }
