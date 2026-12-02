@@ -5,13 +5,13 @@
 //! Achsenlage bekannt sein muss. [`starkes_bremsen`] nutzt nur das Tempo und funktioniert mit jeder Kamera, die eines
 //! liefert.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Erdbeschleunigung (m/s²).
 pub const G: f64 = 9.80665;
 
 /// Art eines Ereignisses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Art {
     /// Deutliche Abweichung der Beschleunigung vom Normalwert (Stoß, Ausweichen, Vollbremsung).
     GSpitze,
@@ -20,7 +20,7 @@ pub enum Art {
 }
 
 /// Ein Ereignis mit Zeitpunkt und Stärke.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Ereignis {
     pub art: Art,
     /// Zeitpunkt des Höchstwerts (s, Bezug wie die Eingabe).
