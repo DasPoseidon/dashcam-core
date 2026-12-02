@@ -12,6 +12,6 @@ pub mod ort;
 pub mod teile;
 
 pub use dateiname::{
-    Cluster, Perspektive, Rolle, Teil, aufnahme_schluessel, basis_name, cluster, eine_aufnahme, erkenne_rolle,
-    ort_vermuten, teil_schluessel,
+    Cluster, Perspektive, Rolle, Teil, aufnahme_schluessel, aufnahme_zeit, basis_name, cluster, eine_aufnahme,
+    erkenne_rolle, ort_vermuten, teil_schluessel,
 };

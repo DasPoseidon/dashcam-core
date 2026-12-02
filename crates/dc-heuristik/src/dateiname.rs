@@ -11,10 +11,27 @@ pub enum Rolle {
     Innen,
     /// Teleobjektiv – blickt ebenfalls nach vorn.
     Tele,
+    /// Seitenkamera links (Tesla: Repeater im Kotflügel, blickt nach hinten).
+    Links,
+    /// Seitenkamera rechts.
+    Rechts,
+    /// Tesla: B-Säule links (blickt nach vorn-seitlich).
+    SaeuleLinks,
+    /// Tesla: B-Säule rechts.
+    SaeuleRechts,
 }
 
 impl Rolle {
-    pub const ALLE: [Rolle; 4] = [Rolle::Front, Rolle::Heck, Rolle::Innen, Rolle::Tele];
+    pub const ALLE: [Rolle; 8] = [
+        Rolle::Front,
+        Rolle::Heck,
+        Rolle::Innen,
+        Rolle::Tele,
+        Rolle::Links,
+        Rolle::Rechts,
+        Rolle::SaeuleLinks,
+        Rolle::SaeuleRechts,
+    ];
 
     /// Deutscher Bezeichner (wie in Begleitdateien und Gruppenrollen).
     pub fn name(self) -> &'static str {
@@ -23,6 +40,10 @@ impl Rolle {
             Rolle::Heck => "Heck",
             Rolle::Innen => "Innen",
             Rolle::Tele => "Tele",
+            Rolle::Links => "Links",
+            Rolle::Rechts => "Rechts",
+            Rolle::SaeuleLinks => "Säule links",
+            Rolle::SaeuleRechts => "Säule rechts",
         }
     }
 
@@ -113,6 +134,9 @@ static ENDBUCHSTABE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:[\s_
 pub fn erkenne_rolle(name: &str) -> Option<Rolle> {
     let b = basis_name(name);
     let klein = b.to_lowercase();
+    if let Some(r) = tesla_rolle(&klein) {
+        return Some(r);
+    }
     if TELE.is_match(&klein) {
         return Some(Rolle::Tele);
     }
@@ -207,4 +231,35 @@ pub fn eine_aufnahme(namen: &[&str]) -> bool {
     }
     let rollen: Option<Vec<Rolle>> = namen.iter().map(|n| erkenne_rolle(n)).collect();
     rollen.is_some_and(|r| r.iter().collect::<HashSet<_>>().len() == r.len())
+}
+
+/// Tesla-Dateinamen enden auf die Kamera: `2026-11-28_17-41-03-front.mp4`, `…-back`, `…-left_repeater`,
+/// `…-right_repeater`, `…-left_pillar`, `…-right_pillar`.
+fn tesla_rolle(klein: &str) -> Option<Rolle> {
+    let (_, kamera) = klein.rsplit_once('-')?;
+    Some(match kamera {
+        "front" => Rolle::Front,
+        "back" => Rolle::Heck,
+        "left_repeater" => Rolle::Links,
+        "right_repeater" => Rolle::Rechts,
+        "left_pillar" => Rolle::SaeuleLinks,
+        "right_pillar" => Rolle::SaeuleRechts,
+        _ => return None,
+    })
+}
+
+/// Aufnahmezeit aus dem Aufnahme-Schlüssel als Sekunden seit 1970 – **Ortszeit der Kamera**, als wäre sie UTC
+/// (Dashcams kennen meist keine Zeitzone). Für Abstände und Sortierung genügt das.
+pub fn aufnahme_zeit(name: &str) -> Option<i64> {
+    let k = aufnahme_schluessel(name)?;
+    let z = |a: usize, b: usize| k[a..b].parse::<i64>().ok();
+    let (j, m, t, h, mi, s) = (z(0, 4)?, z(4, 6)?, z(6, 8)?, z(8, 10)?, z(10, 12)?, z(12, 14)?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&t) || h > 23 || mi > 59 || s > 60 {
+        return None;
+    }
+    let (y, mm) = if m <= 2 { (j - 1, m + 9) } else { (j, m - 3) };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + (153 * mm + 2) / 5 + t - 1;
+    Some((era * 146_097 + doe - 719_468) * 86_400 + h * 3600 + mi * 60 + s)
 }
