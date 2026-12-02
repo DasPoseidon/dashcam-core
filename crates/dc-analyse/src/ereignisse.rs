@@ -80,6 +80,8 @@ pub fn g_spitzen(messwerte: &[(f64, [f64; 3])], schwelle_g: f64) -> Vec<Ereignis
 /// Starkes Bremsen: Tempo `(t_s, km/h)` → Ereignisse, wo die Verzögerung über `fenster_s` mindestens `schwelle_g`
 /// erreicht. Standard: 0,45 g über 1 s (eine deutliche, aber nicht zwingend Not-Bremsung).
 pub fn starkes_bremsen(tempo: &[(f64, f64)], schwelle_g: f64, fenster_s: f64) -> Vec<Ereignis> {
+    let bereinigt = tempo_bereinigen(tempo);
+    let tempo = &bereinigt[..];
     let mut verzoegerung = Vec::new();
     let mut j = 0;
     for i in 0..tempo.len() {
@@ -91,10 +93,59 @@ pub fn starkes_bremsen(tempo: &[(f64, f64)], schwelle_g: f64, fenster_s: f64) ->
         let dt = t2 - t1;
         if dt > 0.0 && dt <= 2.0 * fenster_s {
             let a = (v1 - v2) / 3.6 / dt / G; // positiv = bremsen
-            verzoegerung.push(((t1 + t2) / 2.0, a));
+            // mehr als 1 g schafft kein Auto auf der Straße – Messfehler
+            if a <= MAX_BREMSEN_G {
+                verzoegerung.push(((t1 + t2) / 2.0, a));
+            }
         }
     }
     buendeln(&verzoegerung, schwelle_g, fenster_s, Art::StarkesBremsen)
+}
+
+/// Stärkste glaubhafte Verzögerung (g); darüber ist es ein Messfehler.
+pub const MAX_BREMSEN_G: f64 = 1.0;
+
+/// GPS-Tempo von typischen Fehlern befreien (Bericht Desktop-Test 2026-12-02, Viofo, 1 Hz):
+/// - **Einbruch:** ein oder zwei Werte fallen weit ab (z. B. 130 → 0 → 130), davor und danach fast gleich;
+/// - **eingefroren:** mindestens drei exakt gleiche Werte in Folge, danach ein Sprung von mehr als 20 km/h – die
+///   Kamera hat den alten Wert wiederholt; nur der erste des Plateaus bleibt. (Erst nach den Einbrüchen geprüft,
+///   damit ein Ausreißer mitten in einer Konstantfahrt nicht als Sprung zählt.)
+///
+/// Eingabe und Ergebnis: `(t_s, km/h)`, zeitlich sortiert.
+pub fn tempo_bereinigen(tempo: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    const EINBRUCH_KMH: f64 = 20.0;
+    const GLEICH_KMH: f64 = 15.0;
+    const SPRUNG_KMH: f64 = 20.0;
+    let n = tempo.len();
+    let mut weg = vec![false; n];
+    // Einbrüche von 1–2 Werten
+    for i in 1..n {
+        for laenge in 1..=2 {
+            let Some(&(_, nach)) = tempo.get(i + laenge) else { continue };
+            let vor = tempo[i - 1].1;
+            let tief = tempo[i..i + laenge].iter().all(|&(_, v)| v < vor.min(nach) - EINBRUCH_KMH);
+            if tief && (vor - nach).abs() <= GLEICH_KMH {
+                weg[i..i + laenge].iter_mut().for_each(|w| *w = true);
+            }
+        }
+    }
+    let tempo: Vec<(f64, f64)> = tempo.iter().zip(&weg).filter(|(_, w)| !**w).map(|(p, _)| *p).collect();
+    let n = tempo.len();
+    let mut weg = vec![false; n];
+    // Eingefrorene Plateaus vor einem Sprung
+    let mut i = 0;
+    while i < n {
+        let mut j = i;
+        while j + 1 < n && tempo[j + 1].1 == tempo[i].1 {
+            j += 1;
+        }
+        if j - i >= 2 && tempo[i].1 > 5.0 && tempo.get(j + 1).is_some_and(|&(_, v)| (v - tempo[j].1).abs() > SPRUNG_KMH)
+        {
+            weg[i + 1..=j].iter_mut().for_each(|w| *w = true);
+        }
+        i = j + 1;
+    }
+    tempo.iter().zip(&weg).filter(|(_, w)| !**w).map(|(p, _)| *p).collect()
 }
 
 /// Querbeschleunigung (g, Vorzeichen = Richtung) aus dem Lenkwinkel nach dem Einspurmodell:
@@ -207,5 +258,31 @@ mod tests {
         assert!(e[0].von_s >= 9.5 && e[0].bis_s <= 12.5, "{e:?}");
         assert!(e[0].staerke_g > 0.8 && e[0].staerke_g < 0.9, "{e:?}");
         assert!(starkes_bremsen(&t, 0.9, 1.0).is_empty());
+    }
+
+    #[test]
+    fn gps_fehler_sind_kein_bremsen() {
+        // 1 Hz, 130 km/h, ein Ausreißer auf 0 und zurück
+        let mut t: Vec<(f64, f64)> = (0..20).map(|i| (f64::from(i), 130.0)).collect();
+        t[10].1 = 0.0;
+        assert!(starkes_bremsen(&t, 0.3, 1.0).is_empty(), "Einbruch auf 0");
+        assert_eq!(tempo_bereinigen(&t).len(), 19);
+        // eingefrorener Wert, dann Sprung nach unten (Kamera hat 4 s lang 80 km/h wiederholt)
+        let mut t: Vec<(f64, f64)> = (0..20).map(|i| (f64::from(i), 80.0 - f64::from(i) * 2.0)).collect();
+        for p in &mut t[5..10] {
+            p.1 = 88.0; // danach 60 km/h: Sprung um 28 km/h in einer Sekunde (~0,8 g)
+        }
+        assert!(starkes_bremsen(&t, 0.3, 1.0).is_empty(), "Plateau mit Sprung");
+        assert_eq!(tempo_bereinigen(&t).len(), 16, "vom Plateau bleibt nur der erste Wert");
+        // echte Vollbremsung: gleichmäßig 12 km/h je Sekunde (~0,34 g) bleibt erkannt
+        let t: Vec<(f64, f64)> = (0..20)
+            .map(|i| (f64::from(i), if i < 5 { 100.0 } else { (100.0 - f64::from(i - 5) * 12.0).max(0.0) }))
+            .collect();
+        let e = starkes_bremsen(&t, 0.3, 1.0);
+        assert_eq!(e.len(), 1);
+        assert!((0.3..0.4).contains(&e[0].staerke_g), "{}", e[0].staerke_g);
+        // Konstantfahrt mit exakt gleichem Tempo ohne Sprung bleibt unangetastet
+        let t: Vec<(f64, f64)> = (0..10).map(|i| (f64::from(i), 50.0)).collect();
+        assert_eq!(tempo_bereinigen(&t), t);
     }
 }
