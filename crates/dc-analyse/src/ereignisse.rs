@@ -17,6 +17,8 @@ pub enum Art {
     GSpitze,
     /// Starke Verzögerung laut Tempo.
     StarkesBremsen,
+    /// Ausweichbewegung: kräftig quer in die eine, kurz darauf in die andere Richtung (S-Bewegung).
+    Ausweichen,
 }
 
 /// Ein Ereignis mit Zeitpunkt und Stärke.
@@ -95,6 +97,58 @@ pub fn starkes_bremsen(tempo: &[(f64, f64)], schwelle_g: f64, fenster_s: f64) ->
     buendeln(&verzoegerung, schwelle_g, fenster_s, Art::StarkesBremsen)
 }
 
+/// Querbeschleunigung (g, Vorzeichen = Richtung) aus dem Lenkwinkel nach dem Einspurmodell:
+/// `a = v² · tan(Lenkwinkel / Übersetzung) / Radstand`. Eingabe `(t_s, Lenkradwinkel in Grad, km/h)`.
+/// Übersetzung und Radstand sind grobe Mittelwerte (16:1, 2,9 m) – genug, um heftige Bewegungen zu erkennen.
+pub fn quer_aus_lenkung(werte: &[(f64, f64, f64)]) -> Vec<(f64, f64)> {
+    const UEBERSETZUNG: f64 = 16.0;
+    const RADSTAND_M: f64 = 2.9;
+    werte
+        .iter()
+        .map(|&(t, grad, kmh)| {
+            let v = kmh / 3.6;
+            (t, v * v * (grad / UEBERSETZUNG).to_radians().tan() / RADSTAND_M / G)
+        })
+        .collect()
+}
+
+/// Querbeschleunigung (g, Vorzeichen = Richtung) aus Kurs und Tempo: `a = v · dKurs/dt`.
+/// Eingabe `(t_s, Kurs in Grad, km/h)`, z. B. aus aufeinanderfolgenden GPS-Punkten.
+pub fn quer_aus_kurs(werte: &[(f64, f64, f64)]) -> Vec<(f64, f64)> {
+    werte
+        .windows(2)
+        .filter_map(|w| {
+            let ((t1, k1, v1), (t2, k2, v2)) = (w[0], w[1]);
+            let dt = t2 - t1;
+            if dt <= 0.0 || dt > 2.0 {
+                return None;
+            }
+            let dk = ((k2 - k1 + 540.0).rem_euclid(360.0) - 180.0).to_radians(); // −π…π
+            let v = (v1 + v2) / 2.0 / 3.6;
+            Some(((t1 + t2) / 2.0, v * dk / dt / G))
+        })
+        .collect()
+}
+
+/// Ausweichbewegungen in einer Querbeschleunigung `(t_s, g mit Vorzeichen)`: mindestens `schwelle_g` in eine
+/// Richtung und innerhalb von `fenster_s` mindestens 60 % davon in die andere. Eine gleichmäßige Kurve oder ein
+/// Kreisverkehr (nur eine Richtung) zählt nicht.
+pub fn ausweichen(quer: &[(f64, f64)], schwelle_g: f64, fenster_s: f64) -> Vec<Ereignis> {
+    let treffer: Vec<(f64, f64)> = quer
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, a))| a.abs() >= schwelle_g)
+        .filter(|&(i, &(t, a))| {
+            quer.iter()
+                .skip(i + 1)
+                .take_while(|(t2, _)| t2 - t <= fenster_s)
+                .any(|(_, a2)| a2.signum() != a.signum() && a2.abs() >= 0.6 * schwelle_g)
+        })
+        .map(|(_, &(t, a))| (t, a.abs()))
+        .collect();
+    buendeln(&treffer, schwelle_g, fenster_s, Art::Ausweichen)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,6 +163,35 @@ mod tests {
         assert_eq!(e.len(), 1);
         assert_eq!(e[0].t_s, 5.0);
         assert!((e[0].staerke_g - 6.0 / G).abs() < 1e-9);
+    }
+
+    #[test]
+    fn ausweichen_nur_bei_s_bewegung() {
+        // 60 km/h geradeaus, bei 5 s kräftig links, bei 5,8 s kräftig rechts
+        let mut lenk: Vec<(f64, f64, f64)> = (0..100).map(|i| (i as f64 * 0.1, 0.0, 60.0)).collect();
+        for (i, w) in [(50, 60.0), (51, 90.0), (52, 60.0), (58, -60.0), (59, -90.0), (60, -40.0)] {
+            lenk[i].1 = w;
+        }
+        let q = quer_aus_lenkung(&lenk);
+        let e = ausweichen(&q, 0.35, 2.0);
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(e[0].t_s >= 5.0 && e[0].t_s <= 5.2, "{e:?}");
+        assert_eq!(e[0].art, Art::Ausweichen);
+        // gleichmäßige Kurve (nur links): kein Ausweichen
+        let kurve: Vec<(f64, f64, f64)> = (0..100).map(|i| (i as f64 * 0.1, 80.0, 60.0)).collect();
+        assert!(ausweichen(&quer_aus_lenkung(&kurve), 0.35, 2.0).is_empty());
+        // langsam (Parken): kaum Querbeschleunigung
+        let parken: Vec<(f64, f64, f64)> = lenk.iter().map(|&(t, w, _)| (t, w * 4.0, 5.0)).collect();
+        assert!(ausweichen(&quer_aus_lenkung(&parken), 0.35, 2.0).is_empty());
+    }
+
+    #[test]
+    fn quer_aus_kurs_mit_umbruch() {
+        // 72 km/h (20 m/s), Kurs 350° → 10° in 1 s: 20°/s ≈ 0,71 g, über die Nordrichtung hinweg
+        let q = quer_aus_kurs(&[(0.0, 350.0, 72.0), (1.0, 10.0, 72.0)]);
+        assert_eq!(q.len(), 1);
+        assert!((q[0].1 - 20.0 * 20f64.to_radians() / G).abs() < 1e-9, "{q:?}");
+        assert!(quer_aus_kurs(&[(0.0, 10.0, 72.0), (1.0, 350.0, 72.0)])[0].1 < 0.0);
     }
 
     #[test]
