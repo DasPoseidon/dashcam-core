@@ -10,6 +10,7 @@
 
 mod bild;
 mod lesen;
+pub mod schrift;
 mod text;
 
 pub use bild::{Aufbereitung, BEREICHE, Bereich, vorbereiten};
