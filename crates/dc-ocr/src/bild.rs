@@ -37,7 +37,7 @@ impl Aufbereitung {
     ];
 }
 
-fn helligkeit(p: &[u8]) -> f64 {
+fn helligkeit(p: &[u8; 4]) -> f64 {
     0.299 * f64::from(p[0]) + 0.587 * f64::from(p[1]) + 0.114 * f64::from(p[2])
 }
 
@@ -50,12 +50,12 @@ pub fn vorbereiten(rgba: &mut [u8], art: Aufbereitung) {
         _ => None,
     };
     if let Some(s) = schwelle {
-        for p in rgba.chunks_exact_mut(4) {
+        for p in rgba.as_chunks_mut::<4>().0 {
             let w = if helligkeit(p) > s { 0 } else { 255 };
             p[..3].fill(w);
         }
     } else if art == Aufbereitung::Farbig {
-        for p in rgba.chunks_exact_mut(4) {
+        for p in rgba.as_chunks_mut::<4>().0 {
             let (max, min) = (p[..3].iter().max().copied().unwrap(), p[..3].iter().min().copied().unwrap());
             let sat = if max == 0 { 0.0 } else { f64::from(max - min) / f64::from(max) * 255.0 };
             let w = if sat > 80.0 && max > 120 { 0 } else { 255 };
@@ -63,12 +63,12 @@ pub fn vorbereiten(rgba: &mut [u8], art: Aufbereitung) {
         }
     } else {
         let (mut lo, mut hi) = (255.0f64, 0.0f64);
-        for p in rgba.chunks_exact(4) {
+        for p in rgba.as_chunks::<4>().0 {
             let h = helligkeit(p);
             (lo, hi) = (lo.min(h), hi.max(h));
         }
         let f = if hi > lo { 255.0 / (hi - lo) } else { 1.0 };
-        for p in rgba.chunks_exact_mut(4) {
+        for p in rgba.as_chunks_mut::<4>().0 {
             let w = ((helligkeit(p) - lo) * f + 0.5).floor().clamp(0.0, 255.0) as u8;
             p[..3].fill(w);
         }

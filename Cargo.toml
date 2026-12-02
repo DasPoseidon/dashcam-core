@@ -8,7 +8,6 @@ edition = "2024"
 rust-version = "1.88"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/DasPoseidon/dashcam-core"
-authors = ["DasPoseidon"]
 publish = false
 
 [workspace.dependencies]
