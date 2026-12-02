@@ -7,7 +7,8 @@ und Fahrten gruppieren. Plattformfrei – nutzbar nativ, als WebAssembly, aus Py
 Hauptnutzer ist der [DashcamPlayer](https://github.com/DasPoseidon/DashcamPlayer). Anforderungen und Planung stehen
 dort unter `docs/`.
 
-**Stand:** im Aufbau (Meilenstein M1 – Extraktion).
+**Stand:** im Aufbau (Meilenstein M1 – Extraktion): Tesla- und Novatek-Telemetrie, GPS-Bereinigung, OCR-Textauswertung,
+Zuschnittplanung, Gesichert-Erkennung, Fahrten und Ereignisse sind nutzbar.
 
 ## Aufbau
 
@@ -17,12 +18,28 @@ dort unter `docs/`.
 | `dc-heuristik` | Dateinamen: Aufnahme-Schlüssel, Perspektiven, geteilte Dateien, Ortsvermutung; Ortsformat „Straße; Ort“ |
 | `dc-io`, `dc-mp4`, `dc-format` | Lesen über Byte-Bereiche, MP4-Boxen, Telemetrie-Leser je Hersteller |
 | `dc-spur`, `dc-begleit` | GPS-Spur und ihre Bereinigung; Begleitdatei `.gps.json` |
-| `dc-ocr`, `dc-analyse`, `dc-cli` | OCR-Textauswertung, Fahrten/Ereignisse, Kommandozeile |
+| `dc-format` | Tesla-SEI (H.264/HEVC), Novatek-GPS (freeGPS), gesichert? und warum (Ordner, Namen, Tesla `event.json`) |
+| `dc-ocr` | Tempo und Koordinaten aus OCR-Text von Einblendungen, Abstimmung, Bildaufbereitung |
+| `dc-analyse` | Fahrten und Aufnahmelücken, G-Kraft-Spitzen, starkes Bremsen |
+| `dc-cli` | Kommandozeile `dashcam` mit JSON-Ausgabe |
 
 Verhalten ist über **Testvektoren** in `testvektoren/` festgelegt (JSON: Eingabe → erwartetes Ergebnis).
 
 ```bash
 cargo test --workspace
+```
+
+## Kommandozeile
+
+```bash
+cargo install --path crates/dc-cli          # installiert „dashcam“
+dashcam probe clip.mp4                       # Spuren, Dauer, Perspektive, gesichert?, Telemetrie
+dashcam extract clip.mp4 --schreiben         # Telemetrie → clip.mp4.gps.json
+dashcam spur clip.mp4                        # bereinigte GPS-Spur
+dashcam ereignisse clip.mp4                  # gesichert (mit Grund), G-Spitzen, starkes Bremsen
+dashcam ordner /media/KARTE                  # alle Dateien, Aufnahmen, Fahrten
+dashcam schnitt --in 3.3 --out 7.7 --dauer 10
+dashcam ocr "051KM/H N:53·0864 E:8·2193"
 ```
 
 Testdaten im öffentlichen Repo sind selbst erzeugt oder anonymisiert. Eigene echte Clips zum Abgleich gehören nach

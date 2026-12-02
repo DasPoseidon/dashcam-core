@@ -1,0 +1,15 @@
+[package]
+name = "dc-analyse"
+description = "Fahrten bilden, Aufnahmelücken, Ereignisse aus Telemetrie (G-Kraft-Spitzen, starkes Bremsen)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[lints]
+workspace = true

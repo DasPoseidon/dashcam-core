@@ -120,3 +120,28 @@ fn natuerliche_sortierung() {
     n.sort_by(|a, b| vergleichen(a, b));
     assert_eq!(n, ["Ampel.mp4", "Fahrt_1.mp4", "fahrt_2.mp4", "Fahrt_10.mp4", "Ölspur.mp4"]);
 }
+
+#[test]
+fn tesla_kameras_und_zeit() {
+    for (n, r) in [
+        ("2026-11-28_17-41-03-front.mp4", Rolle::Front),
+        ("2026-11-28_17-41-03-back.mp4", Rolle::Heck),
+        ("2026-11-28_17-41-03-left_repeater.mp4", Rolle::Links),
+        ("2026-11-28_17-41-03-right_repeater.mp4", Rolle::Rechts),
+        ("2026-11-28_17-41-03-left_pillar.mp4", Rolle::SaeuleLinks),
+        ("2026-11-28_17-41-03-right_pillar.mp4", Rolle::SaeuleRechts),
+    ] {
+        assert_eq!(erkenne_rolle(n), Some(r), "{n}");
+        assert_eq!(aufnahme_schluessel(n).as_deref(), Some("20261128174103"));
+    }
+    assert_eq!(aufnahme_zeit("2026-11-28_17-41-03-front.mp4"), Some(1_795_887_663));
+    assert_eq!(aufnahme_zeit("1870_0101_000000_0001F.MP4"), None); // kein Aufnahme-Schlüssel (nur 19…/20…)
+    assert_eq!(aufnahme_zeit("2026_1328_120000_0001F.MP4"), None);
+    let c = cluster(&[
+        (1, "2026-11-28_17-41-03-front.mp4"),
+        (2, "2026-11-28_17-41-03-back.mp4"),
+        (3, "2026-11-28_17-41-03-left_repeater.mp4"),
+    ]);
+    assert_eq!(c.perspektiven.len(), 1);
+    assert_eq!(c.perspektiven[0].len(), 3);
+}

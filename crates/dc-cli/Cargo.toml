@@ -1,0 +1,30 @@
+[package]
+name = "dc-cli"
+description = "Kommandozeile „dashcam“: Dateien untersuchen, Telemetrie auslesen, Spuren bereinigen, Zuschnitte planen – Ausgabe als JSON"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "dashcam"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+dc-io.workspace = true
+dc-mp4.workspace = true
+dc-format.workspace = true
+dc-begleit.workspace = true
+dc-spur.workspace = true
+dc-ocr.workspace = true
+dc-schnitt.workspace = true
+dc-heuristik.workspace = true
+dc-analyse.workspace = true
+
+[lints]
+workspace = true
