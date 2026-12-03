@@ -980,7 +980,7 @@ mod tests {
         assert_eq!(text, neu);
         assert_eq!(laeufe, [1, 1, 2, 1, 1, 1, 2, 2, 1]);
         // mit gelernter Schrift sitzt auch die Zuordnung eines anderen Textes
-        assert_eq!(s.zuordnen(&z2[0], neu), Some(laeufe));
+        assert_eq!(s.zuordnen(&z2[0], neu).as_ref(), Some(&laeufe));
         // einzelne Zeichen
         let v = z2[0].vereint(&laeufe).unwrap();
         assert_eq!(s.zeichen(&v.glyphen[2]), Some(':'));
