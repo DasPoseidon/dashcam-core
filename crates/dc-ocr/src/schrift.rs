@@ -483,6 +483,58 @@ pub fn zeilen_finden(
     }
     // Zeilen mit nur einem Zeichen sind meist Störungen
     zeilen.retain(|(_, ks)| ks.len() >= 2);
+    // Zeichen, die eine Störung berühren (Ast, Leitplanke, heller Himmel), bilden mit ihr eine Fläche, die zu groß
+    // für ein Zeichen ist: ihren Teil innerhalb der Zeile nach Spalten zerlegen und schmale, volle Stücke als
+    // Zeichen nehmen – sonst fehlt das Zeichen, und die Lücke wird zum Leerzeichen
+    for (z, ks) in &mut zeilen {
+        let zh = z.hoehe();
+        let mut breiten: Vec<usize> = ks.iter().map(|(k, _)| k.breite()).collect();
+        breiten.sort_unstable();
+        let typisch = breiten[breiten.len() * 3 / 4];
+        let genommen: Vec<u32> = ks.iter().map(|(_, i)| *i).collect();
+        let mut dazu = Vec::new();
+        for (i, (k, _, _)) in flaechen.iter().enumerate() {
+            let id = i as u32 + 1;
+            // die Zeile ganz überdeckend, aber deutlich höher oder breiter als ein Zeichen
+            if genommen.contains(&id)
+                || k.y0 > z.y0
+                || k.y1 < z.y1
+                || (k.hoehe() <= zh + zh / 5 && k.breite() <= typisch * 3 / 2)
+                || k.x1 + zh < z.x0
+                || k.x0 > z.x1 + zh
+            {
+                continue;
+            }
+            let spalte = |x: usize| (z.y0..z.y1).filter(|&y| marke[y * breite + x] == id).collect::<Vec<_>>();
+            let mut x = k.x0;
+            while x < k.x1 {
+                if spalte(x).is_empty() {
+                    x += 1;
+                    continue;
+                }
+                let x0 = x;
+                let (mut y0, mut y1, mut n) = (usize::MAX, 0, 0);
+                while x < k.x1 {
+                    let ys = spalte(x);
+                    let Some((a, b)) = ys.first().zip(ys.last()) else { break };
+                    (y0, y1, n) = (y0.min(*a), y1.max(*b + 1), n + ys.len());
+                    x += 1;
+                }
+                let stueck = Kasten { x0, y0, x1: x, y1 };
+                let fuellung = n as f32 / (stueck.breite() * stueck.hoehe()) as f32;
+                let frei = ks.iter().all(|(g, _)| stueck.x1 <= g.x0 || stueck.x0 >= g.x1);
+                if stueck.hoehe() * 4 >= zh * 3
+                    && stueck.breite() * 2 >= typisch
+                    && stueck.breite() <= typisch + typisch / 4
+                    && (0.15..0.9).contains(&fuellung)
+                    && frei
+                {
+                    dazu.push((stueck, id));
+                }
+            }
+        }
+        ks.extend(dazu);
+    }
     // Kleine Teile (Punkte, Doppelpunkt, i-Punkt) der Zeile zuordnen
     for (z, ks) in &mut zeilen {
         let zh = z.hoehe();
@@ -1046,6 +1098,26 @@ mod tests {
         // Schrift lässt sich speichern
         let json = serde_json::to_string(&s).unwrap();
         assert_eq!(serde_json::from_str::<Schrift>(&json).unwrap(), s);
+    }
+
+    #[test]
+    fn zeichen_an_einer_stoerung() {
+        // Ein heller Strich im Hintergrund (Ast, Leitplanke) berührt die zweite „0“ und reicht weit über die Zeile:
+        // Die Fläche ist zu hoch für ein Zeichen – ihr Teil in der Zeile ist es trotzdem
+        let (b, h) = (560, 120);
+        let text = "N 50006405";
+        let mut px = super::beispiel::bild(&[text], b, h, 7);
+        for y in 0..80 {
+            for x in 73..76 {
+                px[(y * b + x) * 4..][..3].copy_from_slice(&[255, 255, 255]);
+            }
+        }
+        let z = &zeilen_finden(&px, b, h, Aufbereitung::WeissHell, (12, 30))[0];
+        assert_eq!(z.glyphen.len(), 9, "{:?}", z.zeichen);
+        assert_eq!(z.leer_vor[..4], [false, true, false, false]);
+        // die gestörte „0“ sieht aus wie die übrigen
+        let frei = &tests_hilfe::lesen(&[text], 7)[0];
+        assert!(abstand(&z.glyphen[2], &frei.glyphen[2]) < ERKANNT_BIS, "{}", abstand(&z.glyphen[2], &frei.glyphen[2]));
     }
 
     #[test]
