@@ -622,15 +622,16 @@ fn abstand(a: &Glyph, b: &Glyph) -> f32 {
 }
 
 /// Bis zu diesem Abstand gilt ein Zeichen als erkannt.
-const ERKANNT_BIS: f32 = 0.22;
+pub const ERKANNT_BIS: f32 = 0.22;
 
 /// Kosten eines unbekannten Zeichens je Bruchstück beim Lesen (größer als [`ERKANNT_BIS`]: ein erkanntes Zeichen
 /// geht immer vor).
 const UNBEKANNT: f32 = 0.5;
 
 impl Schrift {
-    /// Nächstes Muster: Zeichen und Abstand.
-    fn bestes(&self, g: &Glyph) -> Option<(char, f32)> {
+    /// Nächstes Muster: Zeichen und Abstand (bis [`ERKANNT_BIS`] gilt es als erkannt; dasselbe Zeichen im selben
+    /// Bild liegt meist unter 0,05).
+    pub fn bestes(&self, g: &Glyph) -> Option<(char, f32)> {
         self.muster
             .iter()
             .flat_map(|(c, ms)| ms.iter().map(move |m| (*c, abstand(g, m))))
