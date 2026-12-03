@@ -459,12 +459,24 @@ pub const AUFBEREITUNGEN: [Aufbereitung; 4] =
 /// ([`crate::BEREICHE`], oberer und unterer Rand), mit der Aufbereitung `nur` oder – ohne Vorgabe – mit der, die die
 /// meisten Zeichen findet. Die Kästen der Zeilen sind auf das ganze Bild bezogen.
 pub fn einblendung(rgba: &[u8], b: usize, h: usize, nur: Option<Aufbereitung>) -> (Aufbereitung, Vec<Zeile>) {
+    einblendung_in(rgba, b, h, nur, &crate::BEREICHE)
+}
+
+/// Wie [`einblendung`], aber nur in den angegebenen Bereichen (Anteile des Bildes) – z. B. einem von Hand
+/// gewählten Lesebereich.
+pub fn einblendung_in(
+    rgba: &[u8],
+    b: usize,
+    h: usize,
+    nur: Option<Aufbereitung>,
+    bereiche: &[crate::Bereich],
+) -> (Aufbereitung, Vec<Zeile>) {
     let zeichenhoehe = (((h as f64) * 0.012).max(6.0) as usize, ((h as f64) * 0.07).max(12.0) as usize);
     let arten: Vec<Aufbereitung> = nur.map_or_else(|| AUFBEREITUNGEN.to_vec(), |a| vec![a]);
     let mut beste: Option<(Aufbereitung, Vec<Zeile>, usize)> = None;
     for art in arten {
         let mut zeilen = Vec::new();
-        for bereich in crate::BEREICHE {
+        for bereich in bereiche {
             let (x0, y0) = ((bereich.x * b as f64) as usize, (bereich.y * h as f64) as usize);
             let (x1, y1) = (
                 ((bereich.x + bereich.b) * b as f64).min(b as f64) as usize,
@@ -589,6 +601,27 @@ mod tests {
         let text: Vec<String> = z2.iter().map(|z| s.erkennen(z)).collect();
         assert_eq!(text, ["12/12/2021 09:45:57", "N51234567E007654321 120KM/H"]);
         assert!(z2[0].kasten.y0 < h / 10, "Kasten aufs ganze Bild bezogen");
+    }
+
+    #[test]
+    fn einblendung_im_lesebereich() {
+        // Schrift oben; ein Lesebereich nur um die zweite Zeile findet nur sie, einer unten gar nichts
+        let (b, h) = (1920, 1080);
+        let px = super::beispiel::bild(&["08/01/2022 16:38:13", "N48200222E009579422 073KM/H"], b, h, 3);
+        let (_, alle) = einblendung(&px, b, h, None);
+        let k = alle[1].kasten;
+        let rand = 4.0;
+        let bereich = crate::Bereich {
+            x: (k.x0 as f64 - rand) / b as f64,
+            y: (k.y0 as f64 - rand) / h as f64,
+            b: (k.x1 as f64 - k.x0 as f64 + 2.0 * rand) / b as f64,
+            h: (k.y1 as f64 - k.y0 as f64 + 2.0 * rand) / h as f64,
+        };
+        let (_, z) = einblendung_in(&px, b, h, None, &[bereich]);
+        assert_eq!(z.len(), 1);
+        assert_eq!(z[0].kasten, k, "Kasten aufs ganze Bild bezogen");
+        let unten = crate::Bereich { x: 0.0, y: 0.5, b: 1.0, h: 0.5 };
+        assert!(einblendung_in(&px, b, h, None, &[unten]).1.is_empty());
     }
 
     #[test]

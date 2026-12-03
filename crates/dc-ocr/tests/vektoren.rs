@@ -22,6 +22,7 @@ fn texte() {
         gleich(l.kmh, &f["kmh"], &format!("kmh in {ein:?}"));
         gleich(l.lat, &f["lat"], &format!("lat in {ein:?}"));
         gleich(l.lon, &f["lon"], &format!("lon in {ein:?}"));
+        assert_eq!(l.zeit_s.map(zeit_iso).as_deref(), f["zeit"].as_str(), "zeit in {ein:?}");
     }
 }
 

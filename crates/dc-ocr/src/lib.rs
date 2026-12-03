@@ -12,10 +12,12 @@ mod bild;
 mod lesen;
 pub mod schrift;
 mod text;
+mod zeit;
 
 pub use bild::{Aufbereitung, BEREICHE, Bereich, vorbereiten};
 pub use lesen::koordinaten_lesen;
 pub use text::{OCR_REGION, Region, auswerten, gesperrt_normalisieren};
+pub use zeit::{zeit, zeit_iso, zeit_kandidaten};
 
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +30,9 @@ pub struct Lesung {
     pub lat: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lon: Option<f64>,
+    /// Datum und Uhrzeit der Einblendung (s seit 1970, ohne Zeitzone), nur wenn eindeutig ([`zeit_kandidaten`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zeit_s: Option<f64>,
 }
 
 impl Lesung {
@@ -71,6 +76,10 @@ pub fn abstimmen(lesungen: &[Lesung]) -> Lesung {
         let (la, lo) = if n >= 2 { w } else { pos[0] };
         aus.lat = Some(la);
         aus.lon = Some(lo);
+    }
+    let zeit: Vec<f64> = lesungen.iter().filter_map(|l| l.zeit_s).collect();
+    if let Some((w, n)) = haeufigster(&zeit, |x| x.to_bits()) {
+        aus.zeit_s = Some(if n >= 2 { w } else { zeit[0] });
     }
     aus
 }

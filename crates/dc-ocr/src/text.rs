@@ -20,7 +20,7 @@ pub struct Region {
 pub const OCR_REGION: Region = Region { lat_min: 44.0, lon_min: 3.0, lat_max: 57.0, lon_max: 18.0 };
 
 /// Regex mit ASCII-Ziffern für `\d` (wie in JavaScript).
-fn rx(muster: &str) -> Regex {
+pub(crate) fn rx(muster: &str) -> Regex {
     Regex::new(&muster.replace(r"\d", "[0-9]")).expect("gültiges Muster")
 }
 
@@ -260,5 +260,6 @@ pub fn auswerten(text: &str, region: &Region) -> Lesung {
         aus.lat = Some(rund(la, 6));
         aus.lon = Some(rund(lo, 6));
     }
+    aus.zeit_s = crate::zeit::zeit(text);
     aus
 }
