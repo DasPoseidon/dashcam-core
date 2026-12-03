@@ -68,6 +68,12 @@ fn ordner_fahrten() {
     let f = v["fahrten"].as_array().unwrap();
     assert_eq!(f.len(), 2, "{v}");
     assert_eq!(f[0]["clips"].as_array().unwrap().len(), 3);
-    let ro = v["dateien"].as_array().unwrap().iter().find(|d| d["datei"].as_str().unwrap().contains("/RO/")).unwrap();
+    // Trenner je nach System: / oder \
+    let ro = v["dateien"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["datei"].as_str().unwrap().replace('\\', "/").contains("/RO/"))
+        .unwrap();
     assert_eq!(ro["einordnung"]["sicherung"], "Gesichert");
 }
