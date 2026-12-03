@@ -637,6 +637,11 @@ impl Schrift {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
+    /// Ein einzelnes Zeichen erkennen (`None` = unbekannt).
+    pub fn zeichen(&self, g: &Glyph) -> Option<char> {
+        self.bestes(g).filter(|(_, d)| *d <= ERKANNT_BIS).map(|(c, _)| c)
+    }
+
     /// Zeile lesen; Unbekanntes wird `?`.
     pub fn erkennen(&self, z: &Zeile) -> String {
         self.lesen(z).0
@@ -976,6 +981,10 @@ mod tests {
         assert_eq!(laeufe, [1, 1, 2, 1, 1, 1, 2, 2, 1]);
         // mit gelernter Schrift sitzt auch die Zuordnung eines anderen Textes
         assert_eq!(s.zuordnen(&z2[0], neu), Some(laeufe));
+        // einzelne Zeichen
+        let v = z2[0].vereint(&laeufe).unwrap();
+        assert_eq!(s.zeichen(&v.glyphen[2]), Some(':'));
+        assert_eq!(Schrift::default().zeichen(&v.glyphen[2]), None);
         // zwei ganze Zeichen werden nicht vereint: zu wenig Text bleibt ein Fehler
         assert!(s.lernen(&z2[0], "21:10 MK K").is_err());
     }
