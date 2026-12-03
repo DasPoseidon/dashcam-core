@@ -200,3 +200,28 @@ fn zeiten_und_position() {
     assert_eq!(s.position(Some(500)), Some((50.5, 7.5)));
     assert_eq!(s.position(Some(5000)), Some((51.0, 8.0)));
 }
+
+/// Versatz und verworfene Positionen (L-5.6).
+#[test]
+fn korrektur_versatz_und_positionen() {
+    let mut basis = Spur::neu("embedded");
+    basis.punkte = (0..6)
+        .map(|i| Punkt {
+            t_ms: i * 1000,
+            lat: Some(51.0),
+            lon: Some(7.0 + i as f64 * 1e-4),
+            kmh: Some(30.0),
+            kurs: None,
+        })
+        .collect();
+    let k = Korrektur { versatz_ms: Some(500), positionen_verwerfen: vec![(2000, 3000)], ..Default::default() };
+    assert!(!k.ist_leer());
+    let neu = korrektur_anwenden(Some(&basis), &k).unwrap();
+    assert_eq!(neu.punkte.iter().map(|p| p.t_ms).collect::<Vec<_>>(), [-500, 500, 1500, 2500, 3500, 4500]);
+    let ohne: Vec<i64> = neu.punkte.iter().filter(|p| !p.hat_position()).map(|p| p.t_ms).collect();
+    assert_eq!(ohne, [1500, 2500], "Bereich in Zeiten vor dem Versatz");
+    assert!(neu.punkte.iter().all(|p| p.kmh == Some(30.0)));
+    assert!(neu.hinweise.contains(&dc_spur::spur::Hinweis::PositionenVonHandVerworfen { anzahl: 2 }));
+    assert!(neu.hinweise.contains(&dc_spur::spur::Hinweis::Versatz { ms: 500 }));
+    assert!(Korrektur { versatz_ms: Some(0), ..Default::default() }.ist_leer());
+}

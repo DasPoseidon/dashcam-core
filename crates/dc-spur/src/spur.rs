@@ -51,6 +51,10 @@ pub enum Hinweis {
     PositionenGesprungen {
         anzahl: usize,
     },
+    /// Positionen in Bereichen von Hand verworfen (Tempo bleibt).
+    PositionenVonHandVerworfen {
+        anzahl: usize,
+    },
     /// Tesla: Werte gehören bildgenau zum Bild, kein Kamera-Versatz.
     TeslaBildgenau,
 }
@@ -266,13 +270,22 @@ pub struct Korrektur {
     /// Alle Werte damit multiplizieren („der Wert hier ist eigentlich …“).
     #[serde(default)]
     pub faktor: Option<f64>,
+    /// Zeitversatz der GPS-Werte zum Bild, wie [`Spur::versatz_anwenden`].
     #[serde(default)]
     pub versatz_ms: Option<i64>,
+    /// `(von, bis)` – Positionen in diesen Bereichen verwerfen (falsche Orte); das Tempo bleibt.
+    #[serde(default)]
+    pub positionen_verwerfen: Vec<(i64, i64)>,
 }
 
 impl Korrektur {
     pub fn ist_leer(&self) -> bool {
-        self.punkte.is_empty() && self.bereiche.is_empty() && self.einheit.is_none() && self.faktor.is_none()
+        self.punkte.is_empty()
+            && self.bereiche.is_empty()
+            && self.einheit.is_none()
+            && self.faktor.is_none()
+            && self.versatz_ms.is_none_or(|v| v == 0)
+            && self.positionen_verwerfen.is_empty()
     }
 }
 
@@ -315,6 +328,20 @@ pub fn korrektur_anwenden(spur: Option<&Spur>, k: &Korrektur) -> Option<Spur> {
             t += 500;
         }
     }
+    // Positionen verwerfen und Versatz zuletzt: Bereiche und Punkte beziehen sich auf die Zeiten der Spur
+    let mut verworfen = 0;
+    for p in &mut neu.punkte {
+        if p.hat_position() && k.positionen_verwerfen.iter().any(|&(a, b)| a <= p.t_ms && p.t_ms <= b) {
+            p.lat = None;
+            p.lon = None;
+            p.kurs = None;
+            verworfen += 1;
+        }
+    }
+    if verworfen > 0 {
+        neu.hinweise.push(Hinweis::PositionenVonHandVerworfen { anzahl: verworfen });
+    }
+    neu.versatz_anwenden(k.versatz_ms.unwrap_or(0));
     neu.punkte.sort_by_key(|p| p.t_ms);
     neu.hinweise.push(Hinweis::VonHandKorrigiert);
     Some(neu)
