@@ -122,8 +122,9 @@ pub fn einordnen(pfad: &Path, schreibgeschuetzt: bool) -> Einordnung {
     Einordnung::neu(Sicherung::Ungesichert, None, "")
 }
 
-/// BlackVue-Dateiname `20261127_161411_EF` → (`E`, `F`).
-fn blackvue_art(stamm: &str) -> Option<(char, char)> {
+/// BlackVue-Dateiname (Stamm ohne Endung) `20261127_161411_EF` → Art und Perspektive (`E`, `F`); auch zum Erkennen
+/// der Kameraart.
+pub fn blackvue_art(stamm: &str) -> Option<(char, char)> {
     let teile: Vec<&str> = stamm.split('_').collect();
     let [datum, zeit, code] = teile[..] else { return None };
     let ok = datum.len() == 8 && zeit.len() == 6 && datum.bytes().chain(zeit.bytes()).all(|b| b.is_ascii_digit());
@@ -243,5 +244,13 @@ mod tests {
         assert_eq!(tesla_grund("user_interaction_dashcam_icon_tapped"), Grund::Manuell);
         assert_eq!(tesla_grund("neuer_grund"), Grund::Sonstiger("neuer_grund".into()));
         assert!(tesla_event_lesen("kein json").is_none());
+    }
+
+    #[test]
+    fn blackvue_namen() {
+        assert_eq!(blackvue_art("20261127_161411_NF"), Some(('N', 'F')));
+        assert_eq!(blackvue_art("20261127_161411_PR"), Some(('P', 'R')));
+        assert_eq!(blackvue_art("2026_1127_161411_0001F"), None);
+        assert_eq!(blackvue_art("20261127_161411_NX"), None);
     }
 }
