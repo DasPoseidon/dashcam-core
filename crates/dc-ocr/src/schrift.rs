@@ -30,6 +30,9 @@ impl Kasten {
     fn hoehe(&self) -> usize {
         self.y1 - self.y0
     }
+    fn verschoben(&self, dx: usize, dy: usize) -> Kasten {
+        Kasten { x0: self.x0 + dx, y0: self.y0 + dy, x1: self.x1 + dx, y1: self.y1 + dy }
+    }
     fn vereinen(&self, o: &Kasten) -> Kasten {
         Kasten { x0: self.x0.min(o.x0), y0: self.y0.min(o.y0), x1: self.x1.max(o.x1), y1: self.y1.max(o.y1) }
     }
@@ -53,6 +56,8 @@ pub struct Zeile {
     pub glyphen: Vec<Glyph>,
     /// Vor dem Zeichen i steht ein Leerzeichen.
     pub leer_vor: Vec<bool>,
+    /// Kasten jedes Zeichens im Bild.
+    pub zeichen: Vec<Kasten>,
 }
 
 /// Schwarzweiß-Maske: `true` = Schrift.
@@ -60,23 +65,35 @@ struct Maske {
     b: usize,
     h: usize,
     px: Vec<bool>,
+    /// Helligkeit des Originals (für den Rand der Schrift).
+    hell: Vec<u8>,
 }
+
+/// Unterhalb dieser Helligkeit gilt ein Pixel als dunkler Rand (Kennzahl je Fläche; an echten, skalierten Bildern
+/// ist der Rand oft nur grau – als alleiniges Merkmal taugt er nicht).
+const DUNKEL: u8 = 140;
 
 impl Maske {
     fn aus_rgba(rgba: &[u8], b: usize, h: usize, art: Aufbereitung) -> Self {
         let mut kopie = rgba.to_vec();
         vorbereiten(&mut kopie, art); // dunkle Schrift auf hellem Grund
         let px = kopie.as_chunks::<4>().0.iter().map(|p| p[0] < 128).collect();
-        Self { b, h, px }
+        let hell = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| ((u32::from(p[0]) * 299 + u32::from(p[1]) * 587 + u32::from(p[2]) * 114) / 1000) as u8)
+            .collect();
+        Self { b, h, px, hell }
     }
 
     fn an(&self, x: usize, y: usize) -> bool {
         self.px[y * self.b + x]
     }
 
-    /// Zusammenhängende Flächen (8er-Nachbarschaft): Kasten und Pixelzahl; dazu je Pixel die Nummer seiner Fläche
-    /// (+1, 0 = keine).
-    fn flaechen(&self) -> (Vec<(Kasten, usize)>, Vec<u32>) {
+    /// Zusammenhängende Flächen (8er-Nachbarschaft): Kasten, Pixelzahl und Anteil dunkler Pixel im Umfeld; dazu je
+    /// Pixel die Nummer seiner Fläche (+1, 0 = keine).
+    fn flaechen(&self) -> (Vec<(Kasten, usize, f32)>, Vec<u32>) {
         let mut gesehen = vec![false; self.px.len()];
         let mut marke = vec![0u32; self.px.len()];
         let mut aus = Vec::new();
@@ -90,8 +107,17 @@ impl Maske {
             let (sx, sy) = (start % self.b, start / self.b);
             let mut k = Kasten { x0: sx, y0: sy, x1: sx + 1, y1: sy + 1 };
             let mut n = 0;
+            let (mut umfeld, mut dunkel) = (0usize, 0usize);
             while let Some(i) = stapel.pop() {
                 n += 1;
+                // Umfeld: die vier Nachbarn, die nicht zur Schrift gehören
+                let (x, y) = (i % self.b, i / self.b);
+                for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
+                    if nx < self.b && ny < self.h && !self.px[ny * self.b + nx] {
+                        umfeld += 1;
+                        dunkel += usize::from(self.hell[ny * self.b + nx] < DUNKEL);
+                    }
+                }
                 marke[i] = aus.len() as u32 + 1;
                 let (x, y) = (i % self.b, i / self.b);
                 k = k.vereinen(&Kasten { x0: x, y0: y, x1: x + 1, y1: y + 1 });
@@ -109,7 +135,7 @@ impl Maske {
                     }
                 }
             }
-            aus.push((k, n));
+            aus.push((k, n, if umfeld == 0 { 1.0 } else { dunkel as f32 / umfeld as f32 }));
         }
         (aus, marke)
     }
@@ -145,6 +171,157 @@ impl Maske {
     }
 }
 
+/// Teile, die deutlich breiter als ein typisches Zeichen sind (zusammengelaufen, z. B. durch Unschärfe), in gleich
+/// breite Stücke teilen.
+fn breite_teilen(zeichen: Vec<(Kasten, Vec<u32>)>) -> Vec<(Kasten, Vec<u32>)> {
+    let mut b: Vec<usize> = zeichen.iter().map(|(k, _)| k.breite()).collect();
+    b.sort_unstable();
+    let Some(&typisch) = b.get(b.len() / 2) else { return zeichen };
+    let mut aus = Vec::with_capacity(zeichen.len());
+    for (k, teile) in zeichen {
+        let n = (k.breite() as f32 / typisch as f32).round() as usize;
+        if typisch > 0 && n >= 2 && k.breite() * 10 >= typisch * 16 {
+            let w = k.breite() as f32 / n as f32;
+            for i in 0..n {
+                let (x0, x1) = (k.x0 + (w * i as f32) as usize, k.x0 + (w * (i + 1) as f32) as usize);
+                aus.push((Kasten { x0, x1: x1.min(k.x1), ..k }, teile.clone()));
+            }
+        } else {
+            aus.push((k, teile));
+        }
+    }
+    aus
+}
+
+/// Eine Zeile kann aus mehreren Feldern mit eigenem Raster bestehen (links Tempo, rechts Kameraname): an großen
+/// Lücken trennen, jedes Feld für sich rastern, dazwischen ein Leerzeichen. `None`, wenn ein Feld nicht passt.
+#[allow(clippy::type_complexity)]
+fn felder_rastern(zeichen: &[(Kasten, Vec<u32>)], zh: f32) -> Option<(Vec<(Kasten, Vec<u32>)>, Vec<bool>)> {
+    let mut felder: Vec<&[(Kasten, Vec<u32>)]> = Vec::new();
+    let mut anfang = 0;
+    for i in 1..zeichen.len() {
+        if zeichen[i].0.x0.saturating_sub(zeichen[i - 1].0.x1) as f32 > zh * 2.5 {
+            felder.push(&zeichen[anfang..i]);
+            anfang = i;
+        }
+    }
+    felder.push(&zeichen[anfang..]);
+    let (mut aus, mut leer) = (Vec::new(), Vec::new());
+    for f in felder {
+        let (z, l) = if f.len() >= 4 { raster(f, zh)? } else { (f.to_vec(), vec![false; f.len()]) };
+        let erstes = leer.len();
+        aus.extend(z);
+        leer.extend(l);
+        if erstes > 0 && erstes < leer.len() {
+            leer[erstes] = true;
+        }
+    }
+    Some((aus, leer))
+}
+
+/// Zeichen auf ein Raster gleicher Zellbreite legen (dicktengleiche Schrift). `None`, wenn die Zeichen nicht in ein
+/// Raster passen (zu wenige, oder weniger als 80 % der großen Zeichen sitzen auf dem Raster).
+#[allow(clippy::type_complexity)]
+fn raster(zeichen: &[(Kasten, Vec<u32>)], zh: f32) -> Option<(Vec<(Kasten, Vec<u32>)>, Vec<bool>)> {
+    let mitte = |k: &Kasten| (k.x0 + k.x1) as f32 / 2.0;
+    // große Zeichen (fast volle Zeilenhöhe) bestimmen den Abstand der Zellen
+    let gross: Vec<f32> =
+        zeichen.iter().filter(|(k, _)| k.hoehe() as f32 >= zh * 0.75).map(|(k, _)| mitte(k)).collect();
+    if gross.len() < 4 {
+        return None;
+    }
+    // Zellbreite: kleiner häufiger Abstand der Zeichenmitten (unteres Viertel – Leerzeichen und fehlende Zeichen
+    // machen größere Abstände); zu breite, zusammengelaufene Teile zählen nicht mit
+    let breiten: Vec<usize> = zeichen.iter().map(|(k, _)| k.breite()).collect();
+    let mut b_sort = breiten.clone();
+    b_sort.sort_unstable();
+    let wmed = b_sort[b_sort.len() / 2] as f32;
+    let normale: Vec<f32> = zeichen
+        .iter()
+        .filter(|(k, _)| k.hoehe() as f32 >= zh * 0.75 && k.breite() as f32 <= wmed * 1.3)
+        .map(|(k, _)| mitte(k))
+        .collect();
+    let mut schritte: Vec<f32> = normale.windows(2).map(|w| w[1] - w[0]).filter(|d| *d > zh * 0.3).collect();
+    schritte.sort_by(f32::total_cmp);
+    let mut p = schritte.get(schritte.len() / 4).copied()?;
+    if p <= 0.0 {
+        return None;
+    }
+    let passt = |c: f32, o: f32, p: f32| {
+        let z = (c - o) / p;
+        (z - z.round()).abs() <= 0.3
+    };
+    // Ursprung: das große Zeichen, zu dem die meisten anderen auf das Raster passen
+    let mut ursprung = gross.iter().copied().max_by_key(|o| gross.iter().filter(|c| passt(**c, *o, p)).count())?;
+    // verfeinern: Ausgleichsgerade Mitte = Ursprung + Zelle · Breite über die passenden Zeichen
+    for _ in 0..2 {
+        let punkte: Vec<(f32, f32)> =
+            gross.iter().filter(|c| passt(**c, ursprung, p)).map(|c| (((c - ursprung) / p).round(), *c)).collect();
+        if punkte.len() < 3 {
+            break;
+        }
+        let n = punkte.len() as f32;
+        let (sx, sy) = (punkte.iter().map(|q| q.0).sum::<f32>(), punkte.iter().map(|q| q.1).sum::<f32>());
+        let sxx = punkte.iter().map(|q| q.0 * q.0).sum::<f32>();
+        let sxy = punkte.iter().map(|q| q.0 * q.1).sum::<f32>();
+        let nenner = n * sxx - sx * sx;
+        if nenner.abs() < 1e-6 {
+            break;
+        }
+        p = (n * sxy - sx * sy) / nenner;
+        ursprung = (sy - p * sx) / n;
+    }
+    if (gross.iter().filter(|c| passt(**c, ursprung, p)).count() as f32) < gross.len() as f32 * 0.8 {
+        return None;
+    }
+    // zu breite Teile (zusammengelaufene Zeichen, z. B. durch Unschärfe) an den Zellgrenzen teilen
+    let mut getrennt: Vec<(Kasten, Vec<u32>)> = Vec::new();
+    for (k, teile) in zeichen {
+        let zellen_breit = (k.breite() as f32 / p).round() as i64;
+        if zellen_breit >= 2 && k.breite() as f32 > p * 1.5 {
+            let erste = ((mitte(k) - ursprung) / p - (zellen_breit - 1) as f32 / 2.0).round() as i64;
+            for z in erste..erste + zellen_breit {
+                let (a, b) = (ursprung + (z as f32 - 0.5) * p, ursprung + (z as f32 + 0.5) * p);
+                let (x0, x1) = ((a.max(k.x0 as f32)) as usize, (b.min(k.x1 as f32)) as usize);
+                if x1 > x0 {
+                    getrennt.push((Kasten { x0, x1, ..*k }, teile.clone()));
+                }
+            }
+        } else {
+            getrennt.push((*k, teile.clone()));
+        }
+    }
+    // Teile in Zellen sammeln
+    let mut zellen: std::collections::BTreeMap<i64, (Kasten, Vec<u32>)> = std::collections::BTreeMap::new();
+    for (k, teile) in &getrennt {
+        let z = (mitte(k) - ursprung) / p;
+        if (z - z.round()).abs() > 0.35 {
+            continue; // neben dem Raster: Störung
+        }
+        zellen
+            .entry(z.round() as i64)
+            .and_modify(|(a, t)| {
+                *a = a.vereinen(k);
+                t.extend(teile);
+            })
+            .or_insert((*k, teile.clone()));
+    }
+    // Zellen nur mit winzigen Teilen am Rand sind Störungen; im Inneren können es Punkte/Doppelpunkte sein
+    let mut aus: Vec<(i64, (Kasten, Vec<u32>))> = zellen.into_iter().collect();
+    while aus.last().is_some_and(|(_, (k, _))| (k.hoehe() as f32) < zh * 0.3) {
+        aus.pop();
+    }
+    while aus.first().is_some_and(|(_, (k, _))| (k.hoehe() as f32) < zh * 0.3) {
+        aus.remove(0);
+    }
+    if aus.is_empty() {
+        return None;
+    }
+    let mut leer = vec![false];
+    leer.extend(aus.windows(2).map(|w| w[1].0 - w[0].0 > 1));
+    Some((aus.into_iter().map(|(_, z)| z).collect(), leer))
+}
+
 /// Textzeilen im Bild finden. `zeichenhoehe`: erwartete Höhe der Großbuchstaben in Pixeln (Bereich min..max).
 pub fn zeilen_finden(
     rgba: &[u8],
@@ -159,14 +336,17 @@ pub fn zeilen_finden(
     let gross: Vec<(Kasten, u32)> = flaechen
         .iter()
         .enumerate()
-        .map(|(i, (k, n))| (k, n, i as u32 + 1))
-        .filter(|(k, n, _)| {
+        .map(|(i, (k, n, rand))| (k, n, rand, i as u32 + 1))
+        .filter(|(k, n, rand, _)| {
             let fuellung = **n as f32 / (k.breite() * k.hoehe()) as f32;
+            let _ = rand;
             (zeichenhoehe.0..=zeichenhoehe.1).contains(&k.hoehe())
                 && k.breite() <= k.hoehe() * 3 / 2
-                && (0.08..0.95).contains(&fuellung)
+                // fast ganz gefüllt nur bei schmalen Zeichen (die „1“ ist in Pixelschriften oft ein Strich)
+                && (0.08..=1.0).contains(&fuellung)
+                && (fuellung < 0.95 || k.breite() * 4 <= k.hoehe())
         })
-        .map(|(k, _, i)| (*k, i))
+        .map(|(k, _, _, i)| (*k, i))
         .collect();
     // Zeilen: Zeichen mit überlappender Höhe
     let mut zeilen: Vec<(Kasten, Vec<(Kasten, u32)>)> = Vec::new();
@@ -182,6 +362,24 @@ pub fn zeilen_finden(
             None => zeilen.push((k, vec![(k, i)])),
         }
     }
+    // Eine Pixelschrift hat einheitliche Ober- und Unterkanten: Ausreißer (Störungen, die die Zeile nur streifen)
+    // verwerfen, die Zeile danach neu begrenzen
+    for (z, ks) in &mut zeilen {
+        let median = |mut v: Vec<usize>| {
+            v.sort_unstable();
+            v[v.len() / 2]
+        };
+        let (oben, unten) =
+            (median(ks.iter().map(|(k, _)| k.y0).collect()), median(ks.iter().map(|(k, _)| k.y1).collect()));
+        let spiel = ((unten - oben) / 5).max(2);
+        let nah = |a: usize, b: usize| a + spiel >= b && a <= b + spiel;
+        // Ober- und Unterkante wie die übrigen Zeichen. (Kleinbuchstaben fallen so heraus – für Tempo, Datum und
+        // Koordinaten zählen Ziffern und Großbuchstaben; ein lockerer Filter ließ an echten Bildern Äste durch.)
+        ks.retain(|(k, _)| nah(k.y1, unten) && nah(k.y0, oben));
+        if let Some(neu) = ks.iter().map(|(k, _)| *k).reduce(|a, k| a.vereinen(&k)) {
+            *z = neu;
+        }
+    }
     // Zeilen mit nur einem Zeichen sind meist Störungen
     zeilen.retain(|(_, ks)| ks.len() >= 2);
     // Kleine Teile (Punkte, Doppelpunkt, i-Punkt) der Zeile zuordnen
@@ -191,10 +389,10 @@ pub fn zeilen_finden(
         // Löcher in Buchstaben (z. B. heller Himmel im „8“) liegen ganz im Zeichen – nicht dazunehmen
         let im_zeichen =
             |k: &Kasten| grosse.iter().any(|(g, _)| k.x0 >= g.x0 && k.x1 <= g.x1 && k.y0 >= g.y0 && k.y1 <= g.y1);
-        for (i, (k, _)) in flaechen.iter().enumerate() {
+        for (i, (k, _, rand)) in flaechen.iter().enumerate() {
+            let _ = rand;
             if !im_zeichen(k)
-                && k.hoehe() < zeichenhoehe.0
-                && k.hoehe() * 2 <= zh
+                && k.hoehe() * 4 <= zh * 3
                 && k.breite() <= zh
                 && k.y0 >= z.y0
                 && k.y1 <= z.y1
@@ -207,12 +405,18 @@ pub fn zeilen_finden(
     }
     let mut aus = Vec::new();
     for (z, mut ks) in zeilen {
+        let zh_alle = z.hoehe();
         ks.sort_by_key(|(k, _)| k.x0);
         // Teile, die sich waagerecht überlappen, gehören zu einem Zeichen (z. B. „:“ oder „i“)
         let mut zeichen: Vec<(Kasten, Vec<u32>)> = Vec::new();
         for (k, i) in ks {
             match zeichen.last_mut() {
-                Some((l, teile)) if k.x0 < l.x1 => {
+                // überlappend oder berührend (ein „N“ zerfällt in skalierten Bildern oft in zwei Hälften); kleine
+                // Teile auch mit 2 Pixeln Abstand (die Punkte eines „:“ stehen nicht immer exakt übereinander)
+                Some((l, teile))
+                    if k.x0 <= l.x1
+                        || (k.hoehe() * 4 <= zh_alle * 3 && l.hoehe() * 4 <= zh_alle * 3 && k.x0 <= l.x1 + 2) =>
+                {
                     *l = l.vereinen(&k);
                     teile.push(i);
                 }
@@ -221,21 +425,70 @@ pub fn zeilen_finden(
         }
         let zeile = zeichen.iter().fold(z, |a, (k, _)| a.vereinen(k));
         let zh = zeile.hoehe() as f32;
-        // Leerzeichen: Lücke deutlich größer als üblich
-        let mut abstaende: Vec<usize> = zeichen.windows(2).map(|w| w[1].0.x0.saturating_sub(w[0].0.x1)).collect();
-        abstaende.sort_unstable();
-        let ueblich = abstaende.get(abstaende.len() / 2).copied().unwrap_or(0) as f32;
-        let mut leer_vor = vec![false];
-        leer_vor.extend(
-            zeichen
-                .windows(2)
-                .map(|w| w[1].0.x0.saturating_sub(w[0].0.x1) as f32 > (ueblich + 0.35 * zh).max(0.5 * zh)),
-        );
+        // Dashcam-Schriften sind fast immer dicktengleich (jedes Zeichen gleich breit, auch die „1“): passen die
+        // Zeichen in ein Raster, werden Teile derselben Zelle vereint („/“, „:“ in Bruchstücken), Teile neben dem
+        // Raster verworfen (Äste, Himmel) und leere Zellen zu Leerzeichen.
+        let (zeichen, leer_vor) = match felder_rastern(&zeichen, zh) {
+            Some(r) => r,
+            None => {
+                // sonst (Proportionalschrift): zusammengelaufene Zeichen nach der typischen Breite teilen,
+                // Leerzeichen nach dem Abstand der Zeichenmitten
+                let zeichen = breite_teilen(zeichen);
+                let mitte = |k: &Kasten| (k.x0 + k.x1) as f32 / 2.0;
+                let mut schritte: Vec<f32> = zeichen.windows(2).map(|w| mitte(&w[1].0) - mitte(&w[0].0)).collect();
+                schritte.sort_by(f32::total_cmp);
+                let ueblich = schritte.get(schritte.len() / 2).copied().unwrap_or(zh);
+                let mut leer = vec![false];
+                leer.extend(zeichen.windows(2).map(|w| mitte(&w[1].0) - mitte(&w[0].0) > ueblich * 1.5));
+                (zeichen, leer)
+            }
+        };
+        let zeile = zeichen.iter().fold(zeichen[0].0, |a, (k, _)| a.vereinen(k));
         let glyphen = zeichen.iter().map(|(k, teile)| m.glyph(k, teile, &marke, &zeile)).collect();
-        aus.push(Zeile { kasten: zeile, glyphen, leer_vor });
+        aus.push(Zeile { kasten: zeile, glyphen, leer_vor, zeichen: zeichen.iter().map(|(k, _)| *k).collect() });
     }
     aus.sort_by_key(|z| z.kasten.y0);
     aus
+}
+
+/// Diese Aufbereitungen probiert [`einblendung`] (weiße Schrift in drei Schwellen, farbige Schrift).
+pub const AUFBEREITUNGEN: [Aufbereitung; 4] =
+    [Aufbereitung::WeissHell, Aufbereitung::Weiss, Aufbereitung::WeissMax, Aufbereitung::Farbig];
+
+/// Textzeilen der Einblendung eines ganzen Videobildes (RGBA `b`×`h`): gesucht wird nur in den üblichen Bereichen
+/// ([`crate::BEREICHE`], oberer und unterer Rand), mit der Aufbereitung `nur` oder – ohne Vorgabe – mit der, die die
+/// meisten Zeichen findet. Die Kästen der Zeilen sind auf das ganze Bild bezogen.
+pub fn einblendung(rgba: &[u8], b: usize, h: usize, nur: Option<Aufbereitung>) -> (Aufbereitung, Vec<Zeile>) {
+    let zeichenhoehe = (((h as f64) * 0.012).max(6.0) as usize, ((h as f64) * 0.07).max(12.0) as usize);
+    let arten: Vec<Aufbereitung> = nur.map_or_else(|| AUFBEREITUNGEN.to_vec(), |a| vec![a]);
+    let mut beste: Option<(Aufbereitung, Vec<Zeile>, usize)> = None;
+    for art in arten {
+        let mut zeilen = Vec::new();
+        for bereich in crate::BEREICHE {
+            let (x0, y0) = ((bereich.x * b as f64) as usize, (bereich.y * h as f64) as usize);
+            let (x1, y1) = (
+                ((bereich.x + bereich.b) * b as f64).min(b as f64) as usize,
+                ((bereich.y + bereich.h) * h as f64).min(h as f64) as usize,
+            );
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            let mut ausschnitt = Vec::with_capacity((x1 - x0) * (y1 - y0) * 4);
+            for y in y0..y1 {
+                ausschnitt.extend_from_slice(&rgba[(y * b + x0) * 4..(y * b + x1) * 4]);
+            }
+            for mut z in zeilen_finden(&ausschnitt, x1 - x0, y1 - y0, art, zeichenhoehe) {
+                z.kasten = z.kasten.verschoben(x0, y0);
+                z.zeichen = z.zeichen.iter().map(|k| k.verschoben(x0, y0)).collect();
+                zeilen.push(z);
+            }
+        }
+        let n: usize = zeilen.iter().map(|z| z.glyphen.len()).sum();
+        if beste.as_ref().is_none_or(|(_, _, m)| n > *m) {
+            beste = Some((art, zeilen, n));
+        }
+    }
+    beste.map_or((Aufbereitung::WeissHell, Vec::new()), |(a, z, _)| (a, z))
 }
 
 /// Eine gelernte Schrift: Muster je Zeichen.
@@ -274,14 +527,15 @@ impl Schrift {
     }
 
     /// Aus einer Zeile mit bekanntem Text lernen. Leerzeichen im Text werden übergangen; die Zahl der übrigen
-    /// Zeichen muss zur Zeile passen. Liefert die Zahl neu gelernter Muster.
+    /// Zeichen muss zur Zeile passen. `?` steht für ein Zeichen, das nicht gelernt werden soll (Störung,
+    /// Bruchstück). Liefert die Zahl neu gelernter Muster.
     pub fn lernen(&mut self, z: &Zeile, text: &str) -> Result<usize, String> {
         let zeichen: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
         if zeichen.len() != z.glyphen.len() {
             return Err(format!("{} Zeichen im Text, {} im Bild", zeichen.len(), z.glyphen.len()));
         }
         let mut neu = 0;
-        for (c, g) in zeichen.into_iter().zip(&z.glyphen) {
+        for (c, g) in zeichen.into_iter().zip(&z.glyphen).filter(|(c, _)| *c != '?') {
             let ms = self.muster.entry(c).or_default();
             // nur, wenn es sich von den vorhandenen Mustern unterscheidet
             if ms.iter().all(|m| abstand(g, m) > 0.03) && ms.len() < MUSTER_JE_ZEICHEN {
@@ -321,6 +575,46 @@ mod tests {
     }
 
     #[test]
+    fn einblendung_im_ganzen_bild() {
+        // Full-HD-Bild, Schrift im oberen Rand; „Himmel“ rechts oben
+        let (b, h) = (1920, 1080);
+        let px = super::beispiel::bild(&["08/01/2022 16:38:13", "N48200222E009579422 073KM/H"], b, h, 3);
+        let (art, zeilen) = einblendung(&px, b, h, None);
+        assert_eq!(zeilen.len(), 2, "{art:?}");
+        let mut s = Schrift::default();
+        s.lernen(&zeilen[0], "08/01/2022 16:38:13").unwrap();
+        s.lernen(&zeilen[1], "N48200222E009579422 073KM/H").unwrap();
+        let px2 = super::beispiel::bild(&["12/12/2021 09:45:57", "N51234567E007654321 120KM/H"], b, h, 9);
+        let (_, z2) = einblendung(&px2, b, h, Some(art));
+        let text: Vec<String> = z2.iter().map(|z| s.erkennen(z)).collect();
+        assert_eq!(text, ["12/12/2021 09:45:57", "N51234567E007654321 120KM/H"]);
+        assert!(z2[0].kasten.y0 < h / 10, "Kasten aufs ganze Bild bezogen");
+    }
+
+    #[test]
+    fn stoerung_neben_dem_raster() {
+        // Schrift im Maßstab 3: Zelle 18 px, Zeichen 15 px; zwischen „2022“ und „16“ ein Leerzeichen
+        let (b, h) = (560, 120);
+        let text = "08/01/2022 16:38:13";
+        let mut px = super::beispiel::bild(&[text], b, h, 5);
+        // weißer Fleck mit dunklem Rand auf Zeilenhöhe, eine halbe Zelle versetzt in der Leerzelle
+        let (x0, y0) = (6 + 10 * 18 + 9, 6);
+        for y in y0 - 1..y0 + 22 {
+            for x in x0 - 1..x0 + 7 {
+                let innen = y >= y0 && y < y0 + 21 && x >= x0 && x < x0 + 6;
+                let w = if innen { 255 } else { 0 };
+                px[(y * b + x) * 4..][..3].copy_from_slice(&[w, w, w]);
+            }
+        }
+        let z = zeilen_finden(&px, b, h, Aufbereitung::WeissHell, (12, 30));
+        assert_eq!(z.len(), 1);
+        assert_eq!(z[0].glyphen.len(), 18, "Fleck verworfen");
+        let mut s = Schrift::default();
+        s.lernen(&z[0], text).unwrap();
+        assert_eq!(s.erkennen(&z[0]), text, "Leerzeichen bleibt");
+    }
+
+    #[test]
     fn unbekannt_und_falsche_laenge() {
         let z = lesen(&["0123"], 3);
         let mut s = Schrift::default();
@@ -328,17 +622,22 @@ mod tests {
         s.lernen(&z[0], "0123").unwrap();
         let z2 = lesen(&["4501"], 4);
         assert_eq!(s.erkennen(&z2[0]), "??01");
+        // „?“ überspringt ein Zeichen beim Lernen
+        let mut t = Schrift::default();
+        t.lernen(&z[0], "0?23").unwrap();
+        assert!(!t.muster.contains_key(&'1') && !t.muster.contains_key(&'?') && t.muster.contains_key(&'3'));
         // Schrift lässt sich speichern
         let json = serde_json::to_string(&s).unwrap();
         assert_eq!(serde_json::from_str::<Schrift>(&json).unwrap(), s);
     }
 }
 
-#[cfg(test)]
-mod tests_hilfe {
-    use super::*;
+/// Beispielbilder mit einer selbst gezeichneten 5×7-Pixelschrift – für Tests (auch in Programmen, die diese
+/// Bibliothek nutzen), damit dort keine echten Dashcam-Bilder nötig sind.
+pub mod beispiel {
 
     /// 5×7-Pixelschrift für die Tests (wie viele Dashcams, nur selbst gezeichnet).
+    /// Muster eines Zeichens der Beispielschrift (`#` = Pixel); unbekannte Zeichen sind leer.
     pub fn zeichen_5x7(c: char) -> [&'static str; 7] {
         match c {
             '0' => [".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."],
@@ -362,7 +661,7 @@ mod tests_hilfe {
         }
     }
 
-    /// Bild mit Zeilen weißer Schrift (Maßstab 3, schwarzer Rand) über unruhigem Grund und einem großen hellen
+    /// Bild (RGBA, `b`×`h`) mit Zeilen weißer Schrift (Maßstab 3, schwarzer Rand) über unruhigem Grund und einem großen hellen
     /// „Himmel“ – RGBA.
     pub fn bild(zeilen: &[&str], b: usize, h: usize, saat: u32) -> Vec<u8> {
         let mut px = vec![0u8; b * h * 4];
@@ -406,6 +705,12 @@ mod tests_hilfe {
         }
         px
     }
+}
+
+#[cfg(test)]
+mod tests_hilfe {
+    use super::beispiel::bild;
+    use super::*;
 
     pub fn lesen(zeilen: &[&str], saat: u32) -> Vec<Zeile> {
         let (b, h) = (560, 120);
