@@ -20,7 +20,7 @@ Zuschnittplanung, Gesichert-Erkennung, Fahrten und Ereignisse sind nutzbar.
 | `dc-spur`, `dc-begleit` | GPS-Spur und ihre Bereinigung; Begleitdatei `.gps.json` |
 | `dc-format` | Tesla-SEI (H.264/HEVC), Novatek-GPS (freeGPS), gesichert? und warum (Ordner, Namen, Tesla `event.json`) |
 | `dc-ocr` | Tempo und Koordinaten aus OCR-Text von Einblendungen, Abstimmung, Bildaufbereitung |
-| `dc-analyse` | Fahrten und Aufnahmelücken, G-Kraft-Spitzen, starkes Bremsen |
+| `dc-analyse` | Fahrten und Aufnahmelücken, G-Kraft-Spitzen, starkes Bremsen, laute Stellen und Hupen aus dem Ton |
 | `dc-cli` | Kommandozeile `dashcam` mit JSON-Ausgabe |
 
 Verhalten ist über **Testvektoren** in `testvektoren/` festgelegt (JSON: Eingabe → erwartetes Ergebnis).
