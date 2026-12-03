@@ -15,7 +15,7 @@ const RH: usize = 12;
 const MUSTER_JE_ZEICHEN: usize = 6;
 
 /// Kasten im Bild (x0..x1, y0..y1, Ende ausschließlich).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Kasten {
     pub x0: usize,
     pub y0: usize,
@@ -58,6 +58,138 @@ pub struct Zeile {
     pub leer_vor: Vec<bool>,
     /// Kasten jedes Zeichens im Bild.
     pub zeichen: Vec<Kasten>,
+    /// Flächen (Nummern im Ausschnitt), aus denen jedes Zeichen besteht.
+    teile: Vec<Vec<u32>>,
+    ausschnitt: Ausschnitt,
+}
+
+/// Flächennummern im Kasten einer Zeile (0 = keine Schrift): Damit lassen sich Bruchstücke eines Zeichens – die
+/// Punkte eines „:“, ein abgerissener Strich – auch nachträglich zu einem Zeichen vereinen.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Ausschnitt {
+    kasten: Kasten,
+    marke: Vec<u32>,
+}
+
+impl Ausschnitt {
+    fn aus(marke: &[u32], b: usize, k: Kasten) -> Self {
+        let mut m = Vec::with_capacity(k.breite() * k.hoehe());
+        for y in k.y0..k.y1 {
+            m.extend_from_slice(&marke[y * b + k.x0..y * b + k.x1]);
+        }
+        Self { kasten: k, marke: m }
+    }
+
+    fn marke(&self, x: usize, y: usize) -> u32 {
+        let k = &self.kasten;
+        if x < k.x0 || x >= k.x1 || y < k.y0 || y >= k.y1 {
+            return 0;
+        }
+        self.marke[(y - k.y0) * k.breite() + x - k.x0]
+    }
+
+    /// Zeichen im Kasten auf das Raster bringen (nur Pixel der Flächen `teile`); senkrecht bezogen auf die Zeile.
+    fn glyph(&self, k: &Kasten, teile: &[u32], zeile: &Kasten) -> Glyph {
+        let zh = zeile.hoehe().max(1) as f32;
+        let mut raster = vec![0.0f32; RB * RH];
+        for (ry, zeile_r) in raster.chunks_mut(RB).enumerate() {
+            let y0 = zeile.y0 as f32 + ry as f32 * zh / RH as f32;
+            let y1 = zeile.y0 as f32 + (ry + 1) as f32 * zh / RH as f32;
+            for (rx, zelle) in zeile_r.iter_mut().enumerate() {
+                let x0 = k.x0 as f32 + rx as f32 * k.breite() as f32 / RB as f32;
+                let x1 = k.x0 as f32 + (rx + 1) as f32 * k.breite() as f32 / RB as f32;
+                let (mut an, mut alle) = (0, 0);
+                for y in y0.floor() as usize..(y1.ceil() as usize).min(self.kasten.y1) {
+                    for x in x0.floor() as usize..(x1.ceil() as usize).min(k.x1) {
+                        if y >= k.y0 && y < k.y1 {
+                            an += usize::from(teile.contains(&self.marke(x, y)));
+                        }
+                        alle += 1;
+                    }
+                }
+                *zelle = if alle > 0 { an as f32 / alle as f32 } else { 0.0 };
+            }
+        }
+        Glyph {
+            raster,
+            breite: k.breite() as f32 / zh,
+            oben: (k.y0 as f32 - zeile.y0 as f32) / zh,
+            unten: (k.y1 as f32 - zeile.y0 as f32) / zh,
+        }
+    }
+}
+
+/// So viele Bruchstücke werden höchstens zu einem Zeichen vereint.
+const HOECHSTENS_TEILE: usize = 3;
+/// Vereinte Bruchstücke sind höchstens so breit (Anteil der Zeilenhöhe) – breiter sind es zwei Zeichen.
+const VEREINT_BREIT_BIS: f32 = 1.05;
+
+impl Zeile {
+    /// Die Zeichen `i..i + n` als ein Zeichen: Kasten, Flächen und Merkmale.
+    fn lauf(&self, i: usize, n: usize) -> (Kasten, Vec<u32>, Glyph) {
+        if n == 1 {
+            return (self.zeichen[i], self.teile[i].clone(), self.glyphen[i].clone());
+        }
+        let k = self.zeichen[i + 1..i + n].iter().fold(self.zeichen[i], |a, k| a.vereinen(k));
+        let mut teile: Vec<u32> = self.teile[i..i + n].concat();
+        teile.sort_unstable();
+        teile.dedup();
+        let g = self.ausschnitt.glyph(&k, &teile, &self.kasten);
+        (k, teile, g)
+    }
+
+    /// So breit dürfen vereinte Bruchstücke höchstens werden: etwas mehr als die breiteren großen Zeichen der
+    /// Zeile, höchstens [`VEREINT_BREIT_BIS`] der Zeilenhöhe.
+    fn breit_bis(&self) -> f32 {
+        let zh = self.kasten.hoehe() as f32;
+        let mut b: Vec<usize> =
+            self.zeichen.iter().filter(|k| k.hoehe() as f32 >= zh * 0.75).map(|k| k.breite()).collect();
+        b.sort_unstable();
+        let typisch = b.get(b.len() * 3 / 4).map_or(f32::INFINITY, |b| *b as f32 * 1.2);
+        typisch.min(zh * VEREINT_BREIT_BIS)
+    }
+
+    /// Dürfen die Zeichen `i..i + n` ein Zeichen sein? Nicht über ein Leerzeichen hinweg, nicht breiter als
+    /// `breit_bis` ([`Zeile::breit_bis`]).
+    fn vereinbar(&self, i: usize, n: usize, breit_bis: f32) -> bool {
+        if n == 1 {
+            return true;
+        }
+        let breite = self.zeichen[i + n - 1].x1.max(self.zeichen[i].x1) - self.zeichen[i].x0;
+        !self.leer_vor[i + 1..i + n].iter().any(|l| *l) && breite as f32 <= breit_bis
+    }
+
+    /// Dieselbe Zeile, aber je `laeufe[j]` aufeinanderfolgende Zeichen zu einem vereint (Summe = Zahl der Zeichen).
+    pub fn vereint(&self, laeufe: &[usize]) -> Option<Zeile> {
+        if laeufe.contains(&0) || laeufe.iter().sum::<usize>() != self.glyphen.len() {
+            return None;
+        }
+        let mut z = Zeile {
+            kasten: self.kasten,
+            glyphen: Vec::with_capacity(laeufe.len()),
+            leer_vor: Vec::with_capacity(laeufe.len()),
+            zeichen: Vec::with_capacity(laeufe.len()),
+            teile: Vec::with_capacity(laeufe.len()),
+            ausschnitt: self.ausschnitt.clone(),
+        };
+        let mut i = 0;
+        for &n in laeufe {
+            let (k, t, g) = self.lauf(i, n);
+            z.zeichen.push(k);
+            z.teile.push(t);
+            z.glyphen.push(g);
+            z.leer_vor.push(self.leer_vor[i]);
+            i += n;
+        }
+        Some(z)
+    }
+
+    fn verschoben(mut self, dx: usize, dy: usize) -> Zeile {
+        self.kasten = self.kasten.verschoben(dx, dy);
+        self.zeichen = self.zeichen.iter().map(|k| k.verschoben(dx, dy)).collect();
+        self.ausschnitt.kasten = self.ausschnitt.kasten.verschoben(dx, dy);
+        self
+    }
 }
 
 /// Schwarzweiß-Maske: `true` = Schrift.
@@ -85,10 +217,6 @@ impl Maske {
             .map(|p| ((u32::from(p[0]) * 299 + u32::from(p[1]) * 587 + u32::from(p[2]) * 114) / 1000) as u8)
             .collect();
         Self { b, h, px, hell }
-    }
-
-    fn an(&self, x: usize, y: usize) -> bool {
-        self.px[y * self.b + x]
     }
 
     /// Zusammenhängende Flächen (8er-Nachbarschaft): Kasten, Pixelzahl und Anteil dunkler Pixel im Umfeld; dazu je
@@ -139,44 +267,17 @@ impl Maske {
         }
         (aus, marke)
     }
-
-    /// Zeichen im Kasten auf das Raster bringen (nur Pixel der Flächen `teile`); senkrecht bezogen auf die Zeile.
-    fn glyph(&self, k: &Kasten, teile: &[u32], marke: &[u32], zeile: &Kasten) -> Glyph {
-        let zh = zeile.hoehe().max(1) as f32;
-        let mut raster = vec![0.0f32; RB * RH];
-        for (ry, zeile_r) in raster.chunks_mut(RB).enumerate() {
-            let y0 = zeile.y0 as f32 + ry as f32 * zh / RH as f32;
-            let y1 = zeile.y0 as f32 + (ry + 1) as f32 * zh / RH as f32;
-            for (rx, zelle) in zeile_r.iter_mut().enumerate() {
-                let x0 = k.x0 as f32 + rx as f32 * k.breite() as f32 / RB as f32;
-                let x1 = k.x0 as f32 + (rx + 1) as f32 * k.breite() as f32 / RB as f32;
-                let (mut an, mut alle) = (0, 0);
-                for y in y0.floor() as usize..(y1.ceil() as usize).min(self.h) {
-                    for x in x0.floor() as usize..(x1.ceil() as usize).min(k.x1) {
-                        if y >= k.y0 && y < k.y1 && self.an(x, y) {
-                            an += usize::from(teile.contains(&marke[y * self.b + x]));
-                        }
-                        alle += 1;
-                    }
-                }
-                *zelle = if alle > 0 { an as f32 / alle as f32 } else { 0.0 };
-            }
-        }
-        Glyph {
-            raster,
-            breite: k.breite() as f32 / zh,
-            oben: (k.y0 as f32 - zeile.y0 as f32) / zh,
-            unten: (k.y1 as f32 - zeile.y0 as f32) / zh,
-        }
-    }
 }
 
 /// Teile, die deutlich breiter als ein typisches Zeichen sind (zusammengelaufen, z. B. durch Unschärfe), in gleich
-/// breite Stücke teilen.
+/// breite Stücke teilen. Typisch ist die Breite der breiteren großen Zeichen (oberes Viertel): Schmale Zeichen
+/// („1“, „I“, „:“, Bruchstücke) sind in Proportionalschriften häufig – am Median gemessen würde jede „0“ geteilt.
 fn breite_teilen(zeichen: Vec<(Kasten, Vec<u32>)>) -> Vec<(Kasten, Vec<u32>)> {
-    let mut b: Vec<usize> = zeichen.iter().map(|(k, _)| k.breite()).collect();
+    let hoch = zeichen.iter().map(|(k, _)| k.hoehe()).max().unwrap_or(0);
+    let mut b: Vec<usize> =
+        zeichen.iter().filter(|(k, _)| k.hoehe() * 4 >= hoch * 3).map(|(k, _)| k.breite()).collect();
     b.sort_unstable();
-    let Some(&typisch) = b.get(b.len() / 2) else { return zeichen };
+    let Some(&typisch) = b.get(b.len() * 3 / 4) else { return zeichen };
     let mut aus = Vec::with_capacity(zeichen.len());
     for (k, teile) in zeichen {
         let n = (k.breite() as f32 / typisch as f32).round() as usize;
@@ -444,8 +545,16 @@ pub fn zeilen_finden(
             }
         };
         let zeile = zeichen.iter().fold(zeichen[0].0, |a, (k, _)| a.vereinen(k));
-        let glyphen = zeichen.iter().map(|(k, teile)| m.glyph(k, teile, &marke, &zeile)).collect();
-        aus.push(Zeile { kasten: zeile, glyphen, leer_vor, zeichen: zeichen.iter().map(|(k, _)| *k).collect() });
+        let ausschnitt = Ausschnitt::aus(&marke, breite, zeile);
+        let glyphen = zeichen.iter().map(|(k, teile)| ausschnitt.glyph(k, teile, &zeile)).collect();
+        aus.push(Zeile {
+            kasten: zeile,
+            glyphen,
+            leer_vor,
+            zeichen: zeichen.iter().map(|(k, _)| *k).collect(),
+            teile: zeichen.into_iter().map(|(_, t)| t).collect(),
+            ausschnitt,
+        });
     }
     aus.sort_by_key(|z| z.kasten.y0);
     aus
@@ -489,10 +598,8 @@ pub fn einblendung_in(
             for y in y0..y1 {
                 ausschnitt.extend_from_slice(&rgba[(y * b + x0) * 4..(y * b + x1) * 4]);
             }
-            for mut z in zeilen_finden(&ausschnitt, x1 - x0, y1 - y0, art, zeichenhoehe) {
-                z.kasten = z.kasten.verschoben(x0, y0);
-                z.zeichen = z.zeichen.iter().map(|k| k.verschoben(x0, y0)).collect();
-                zeilen.push(z);
+            for z in zeilen_finden(&ausschnitt, x1 - x0, y1 - y0, art, zeichenhoehe) {
+                zeilen.push(z.verschoben(x0, y0));
             }
         }
         let n: usize = zeilen.iter().map(|z| z.glyphen.len()).sum();
@@ -517,35 +624,221 @@ fn abstand(a: &Glyph, b: &Glyph) -> f32 {
 /// Bis zu diesem Abstand gilt ein Zeichen als erkannt.
 const ERKANNT_BIS: f32 = 0.22;
 
+/// Kosten eines unbekannten Zeichens je Bruchstück beim Lesen (größer als [`ERKANNT_BIS`]: ein erkanntes Zeichen
+/// geht immer vor).
+const UNBEKANNT: f32 = 0.5;
+
 impl Schrift {
-    /// Zeile lesen; Unbekanntes wird `?`.
-    pub fn erkennen(&self, z: &Zeile) -> String {
-        let mut s = String::new();
-        for (g, leer) in z.glyphen.iter().zip(&z.leer_vor) {
-            if *leer && !s.is_empty() {
-                s.push(' ');
-            }
-            let bestes = self
-                .muster
-                .iter()
-                .flat_map(|(c, ms)| ms.iter().map(move |m| (*c, abstand(g, m))))
-                .min_by(|a, b| a.1.total_cmp(&b.1));
-            s.push(match bestes {
-                Some((c, d)) if d <= ERKANNT_BIS => c,
-                _ => '?',
-            });
-        }
-        s
+    /// Nächstes Muster: Zeichen und Abstand.
+    fn bestes(&self, g: &Glyph) -> Option<(char, f32)> {
+        self.muster
+            .iter()
+            .flat_map(|(c, ms)| ms.iter().map(move |m| (*c, abstand(g, m))))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
-    /// Aus einer Zeile mit bekanntem Text lernen. Leerzeichen im Text werden übergangen; die Zahl der übrigen
-    /// Zeichen muss zur Zeile passen. `?` steht für ein Zeichen, das nicht gelernt werden soll (Störung,
-    /// Bruchstück). Liefert die Zahl neu gelernter Muster.
+    /// Zeile lesen; Unbekanntes wird `?`.
+    pub fn erkennen(&self, z: &Zeile) -> String {
+        self.lesen(z).0
+    }
+
+    /// Zeile lesen und dabei Bruchstücke eines Zeichens vereinen, wenn sie zusammen ein bekanntes Zeichen ergeben
+    /// (z. B. die zwei Punkte eines „:“, wenn die Kamera sie versetzt zeichnet). Liefert den Text und je gelesenem
+    /// Zeichen die Zahl der Teile der Zeile, aus denen es besteht.
+    pub fn lesen(&self, z: &Zeile) -> (String, Vec<usize>) {
+        let n = z.glyphen.len();
+        // kosten[j]: günstigste Lesung der ersten j Teile; davor: (Länge des letzten Laufs, Zeichen)
+        let mut kosten = vec![f32::INFINITY; n + 1];
+        let mut davor = vec![(0usize, '?'); n + 1];
+        kosten[0] = 0.0;
+        let teile_max = if self.muster.is_empty() { 1 } else { HOECHSTENS_TEILE };
+        let breit_bis = z.breit_bis();
+        for j in 1..=n {
+            for l in 1..=teile_max.min(j) {
+                let i = j - l;
+                if !kosten[i].is_finite() || !z.vereinbar(i, l, breit_bis) {
+                    continue;
+                }
+                let g = if l == 1 { None } else { Some(z.lauf(i, l).2) };
+                let (c, k) = match self.bestes(g.as_ref().unwrap_or(&z.glyphen[i])) {
+                    Some((c, d)) if d <= ERKANNT_BIS => (c, d + 0.02 * (l - 1) as f32),
+                    _ => ('?', UNBEKANNT * l as f32),
+                };
+                if kosten[i] + k < kosten[j] {
+                    kosten[j] = kosten[i] + k;
+                    davor[j] = (l, c);
+                }
+            }
+        }
+        let mut laeufe = Vec::new();
+        let mut j = n;
+        while j > 0 {
+            laeufe.push(davor[j]);
+            j -= davor[j].0;
+        }
+        laeufe.reverse();
+        let mut s = String::new();
+        let mut i = 0;
+        for (l, c) in &laeufe {
+            if z.leer_vor[i] && !s.is_empty() {
+                s.push(' ');
+            }
+            s.push(*c);
+            i += l;
+        }
+        (s, laeufe.into_iter().map(|(l, _)| l).collect())
+    }
+
+    /// Den Text (Leerzeichen trennen nur Wörter) den Teilen der Zeile zuordnen: je Zeichen die Zahl der Teile.
+    /// Bruchstücke eines Zeichens werden vereint, wo es am wenigsten kostet: dicht beieinander, Teile derselben
+    /// Fläche, passend zu den Leerzeichen, zur Art des Zeichens (Ziffern und Großbuchstaben füllen die Zeilenhöhe,
+    /// Punkte nicht) und – für schon gelernte oder mehrfach vorkommende Zeichen – zum Muster. `None`, wenn es nicht
+    /// aufgeht (mehr Zeichen als Teile, oder die Teile lassen sich nicht so vereinen).
+    pub fn zuordnen(&self, z: &Zeile, text: &str) -> Option<Vec<usize>> {
+        let mut zeichen: Vec<(char, bool)> = Vec::new();
+        let mut leer = false;
+        for c in text.chars() {
+            if c.is_whitespace() {
+                leer = true;
+            } else {
+                zeichen.push((c, leer));
+                leer = false;
+            }
+        }
+        let (m, n) = (zeichen.len(), z.glyphen.len());
+        if m == n {
+            return Some(vec![1; n]);
+        }
+        if m > n || m == 0 {
+            return None;
+        }
+        // Erst nach Lage und Form zuordnen, dann noch zweimal mit den so gefundenen Zeichen als Vorlage: Ein
+        // Zeichen, das mehrmals vorkommt, sieht jedes Mal gleich aus (verglichen wird nur mit den anderen Stellen).
+        let mut laeufe = self.zuordnen_mit(z, &zeichen, &[])?;
+        for _ in 0..2 {
+            let v = z.vereint(&laeufe)?;
+            let vorlagen: Vec<(usize, char, Glyph)> = zeichen
+                .iter()
+                .zip(v.glyphen)
+                .enumerate()
+                .filter(|(_, ((c, _), _))| *c != '?')
+                .map(|(k, ((c, _), g))| (k, *c, g))
+                .collect();
+            let neu = self.zuordnen_mit(z, &zeichen, &vorlagen)?;
+            if neu == laeufe {
+                break;
+            }
+            laeufe = neu;
+        }
+        // Vereinte Teile eines schon gelernten Zeichens müssen ihm auch ähneln – sonst passt der Text nicht zum
+        // Bild (z. B. ein Zeichen zu wenig eingegeben)
+        let mut i = 0;
+        for ((c, _), l) in zeichen.iter().zip(&laeufe) {
+            if *l > 1
+                && let Some(ms) = self.muster.get(c)
+            {
+                let g = z.lauf(i, *l).2;
+                if ms.iter().all(|m| abstand(&g, m) > 2.0 * ERKANNT_BIS) {
+                    return None;
+                }
+            }
+            i += l;
+        }
+        Some(laeufe)
+    }
+
+    /// Ein Durchgang von [`Schrift::zuordnen`]: `vorlagen` sind (Stelle im Text, Zeichen, Merkmale) aus dem
+    /// vorigen Durchgang.
+    fn zuordnen_mit(
+        &self,
+        z: &Zeile,
+        zeichen: &[(char, bool)],
+        vorlagen: &[(usize, char, Glyph)],
+    ) -> Option<Vec<usize>> {
+        let (m, n) = (zeichen.len(), z.glyphen.len());
+        let zh = z.kasten.hoehe().max(1) as f32;
+        let breit_bis = z.breit_bis();
+        // kosten[k][j]: die ersten k Zeichen auf die ersten j Teile; davor[k][j]: Länge des letzten Laufs
+        let mut kosten = vec![vec![f32::INFINITY; n + 1]; m + 1];
+        let mut davor = vec![vec![0usize; n + 1]; m + 1];
+        kosten[0][0] = 0.0;
+        for k in 1..=m {
+            let (c, leer) = zeichen[k - 1];
+            for j in k..=n {
+                for l in 1..=HOECHSTENS_TEILE.min(j) {
+                    let i = j - l;
+                    if !kosten[k - 1][i].is_finite() || !z.vereinbar(i, l, breit_bis) {
+                        continue;
+                    }
+                    let mut kk = 0.0;
+                    // Leerzeichen: im Text und im Bild an derselben Stelle?
+                    if k > 1 && leer != z.leer_vor[i] {
+                        kk += 0.3;
+                    }
+                    for t in i + 1..i + l {
+                        let (a, b) = (&z.zeichen[t - 1], &z.zeichen[t]);
+                        if z.teile[t - 1].iter().any(|x| z.teile[t].contains(x)) {
+                            continue; // dieselbe Fläche, nur an einer Grenze getrennt
+                        }
+                        kk += 0.05 + b.x0.saturating_sub(a.x1) as f32 / zh;
+                    }
+                    // Art des Zeichens: Ziffern und Großbuchstaben reichen über die ganze Zeilenhöhe, Satzzeichen
+                    // wie „.“ und „,“ nicht; ein „:“ besteht aus zwei Punkten
+                    let (oben, unten) =
+                        z.zeichen[i..j].iter().fold((usize::MAX, 0), |(o, u), k| (o.min(k.y0), u.max(k.y1)));
+                    let hoehe = unten.saturating_sub(oben) as f32 / zh;
+                    if (c.is_ascii_digit() || c.is_uppercase()) && hoehe < 0.75 {
+                        kk += 0.5;
+                    }
+                    if matches!(c, '.' | ',' | '-' | '\'' | '_') && hoehe >= 0.75 {
+                        kk += 0.5;
+                    }
+                    if matches!(c, ':' | ';' | '"' | '=') && l == 1 && hoehe < 0.4 {
+                        kk += 0.3;
+                    }
+                    if c != '?' {
+                        let gelernt = self.muster.get(&c).into_iter().flatten();
+                        let andere = vorlagen.iter().filter(|(s, v, _)| *v == c && *s != k - 1).map(|(_, _, g)| g);
+                        let mut vorbilder = gelernt.chain(andere).peekable();
+                        if vorbilder.peek().is_some() {
+                            let g = z.lauf(i, l).2;
+                            kk += vorbilder.map(|mu| abstand(&g, mu)).fold(f32::INFINITY, f32::min).min(1.0);
+                        }
+                    }
+                    if kosten[k - 1][i] + kk < kosten[k][j] {
+                        kosten[k][j] = kosten[k - 1][i] + kk;
+                        davor[k][j] = l;
+                    }
+                }
+            }
+        }
+        if !kosten[m][n].is_finite() {
+            return None;
+        }
+        let mut laeufe = vec![0; m];
+        let mut j = n;
+        for k in (1..=m).rev() {
+            laeufe[k - 1] = davor[k][j];
+            j -= davor[k][j];
+        }
+        Some(laeufe)
+    }
+
+    /// Aus einer Zeile mit bekanntem Text lernen. Leerzeichen im Text werden übergangen. Hat die Zeile mehr Teile
+    /// als der Text Zeichen, werden Bruchstücke vereint ([`Schrift::zuordnen`]). `?` steht für ein Zeichen, das
+    /// nicht gelernt werden soll (Störung, Bruchstück). Liefert die Zahl neu gelernter Muster.
     pub fn lernen(&mut self, z: &Zeile, text: &str) -> Result<usize, String> {
         let zeichen: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
-        if zeichen.len() != z.glyphen.len() {
-            return Err(format!("{} Zeichen im Text, {} im Bild", zeichen.len(), z.glyphen.len()));
-        }
+        let laeufe = self
+            .zuordnen(z, text)
+            .ok_or_else(|| format!("{} Zeichen im Text, {} im Bild", zeichen.len(), z.glyphen.len()))?;
+        let vereint;
+        let z = if laeufe.iter().all(|l| *l == 1) {
+            z
+        } else {
+            vereint = z.vereint(&laeufe).ok_or("Zuordnung passt nicht zur Zeile")?;
+            &vereint
+        };
         let mut neu = 0;
         for (c, g) in zeichen.into_iter().zip(&z.glyphen).filter(|(c, _)| *c != '?') {
             let ms = self.muster.entry(c).or_default();
@@ -663,6 +956,29 @@ mod tests {
         let json = serde_json::to_string(&s).unwrap();
         assert_eq!(serde_json::from_str::<Schrift>(&json).unwrap(), s);
     }
+
+    #[test]
+    fn bruchstuecke_vereinen() {
+        // Proportionalschrift, in der „:“ (versetzte Punkte) und „K“ (Arme lösen sich vom Stamm) in je zwei Teile
+        // zerfallen: Lernen ordnet den Text trotzdem zu, Lesen vereint die Teile wieder
+        let lern = "10:21 KM 1K";
+        let z = zerfallend(lern, 1);
+        assert_eq!(z.len(), 1);
+        assert_eq!(z[0].glyphen.len(), 12, "drei Zeichen zerfallen");
+        let mut s = Schrift::default();
+        assert_eq!(s.zuordnen(&z[0], lern), Some(vec![1, 1, 2, 1, 1, 2, 1, 1, 2]));
+        s.lernen(&z[0], lern).unwrap();
+        assert_eq!(s.erkennen(&z[0]), lern);
+        let neu = "21:10 MK K1";
+        let z2 = zerfallend(neu, 5);
+        let (text, laeufe) = s.lesen(&z2[0]);
+        assert_eq!(text, neu);
+        assert_eq!(laeufe, [1, 1, 2, 1, 1, 1, 2, 2, 1]);
+        // mit gelernter Schrift sitzt auch die Zuordnung eines anderen Textes
+        assert_eq!(s.zuordnen(&z2[0], neu), Some(laeufe));
+        // zwei ganze Zeichen werden nicht vereint: zu wenig Text bleibt ein Fehler
+        assert!(s.lernen(&z2[0], "21:10 MK K").is_err());
+    }
 }
 
 /// Beispielbilder mit einer selbst gezeichneten 5×7-Pixelschrift – für Tests (auch in Programmen, die diese
@@ -744,6 +1060,48 @@ pub mod beispiel {
 mod tests_hilfe {
     use super::beispiel::bild;
     use super::*;
+
+    /// Zeile in einer Proportionalschrift, deren „:“ und „K“ in zwei Teile zerfallen (Maßstab 3, weiß mit Rand).
+    pub fn zerfallend(text: &str, saat: u32) -> Vec<Zeile> {
+        let muster = |c: char| -> Vec<&'static str> {
+            match c {
+                '1' => vec![".#.", "##.", ".#.", ".#.", ".#.", ".#.", "###"],
+                ':' => vec!["...", "#..", "#..", "...", "..#", "..#", "..."],
+                'K' => vec!["#...#", "#..#.", "#.#..", "#.#..", "#.#..", "#..#.", "#...#"],
+                ' ' => vec!["....."; 7],
+                c => super::beispiel::zeichen_5x7(c).to_vec(),
+            }
+        };
+        let (b, h, s) = (560, 60, 3);
+        let mut px = bild(&[], b, h, saat);
+        let mut x0 = 6;
+        for c in text.chars() {
+            let m = muster(c);
+            for (ry, reihe) in m.iter().enumerate() {
+                for (rx, v) in reihe.bytes().enumerate() {
+                    if v != b'#' {
+                        continue;
+                    }
+                    let (bx, by) = (x0 + rx * s, 6 + ry * s);
+                    for y in by - 1..by + s + 1 {
+                        for x in bx - 1..bx + s + 1 {
+                            let p = &mut px[(y * b + x) * 4..][..3];
+                            if p[0] != 255 {
+                                p.copy_from_slice(&[0, 0, 0]);
+                            }
+                        }
+                    }
+                    for y in by..by + s {
+                        for x in bx..bx + s {
+                            px[(y * b + x) * 4..][..3].copy_from_slice(&[255, 255, 255]);
+                        }
+                    }
+                }
+            }
+            x0 += (m[0].len() + 1) * s;
+        }
+        zeilen_finden(&px, b, h, Aufbereitung::WeissHell, (12, 30))
+    }
 
     pub fn lesen(zeilen: &[&str], saat: u32) -> Vec<Zeile> {
         let (b, h) = (560, 120);
