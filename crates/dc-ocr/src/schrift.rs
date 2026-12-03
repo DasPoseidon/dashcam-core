@@ -628,7 +628,92 @@ pub const ERKANNT_BIS: f32 = 0.22;
 /// geht immer vor).
 const UNBEKANNT: f32 = 0.5;
 
+/// Ab diesem Wert zählt ein Rasterpunkt fremder Muster als Schrift.
+const FREMD_SCHRIFT_AB: f32 = 0.5;
+
+/// Erste und letzte Zeile bzw. Spalte eines Rasters mit Schrift.
+fn tinte(werte: &[f32], rb: usize, rh: usize) -> Option<((usize, usize), (usize, usize))> {
+    let an = |x: usize, y: usize| werte[y * rb + x] >= FREMD_SCHRIFT_AB;
+    let zeilen: Vec<usize> = (0..rh).filter(|&y| (0..rb).any(|x| an(x, y))).collect();
+    let spalten: Vec<usize> = (0..rb).filter(|&x| (0..rh).any(|y| an(x, y))).collect();
+    Some(((*zeilen.first()?, *zeilen.last()?), (*spalten.first()?, *spalten.last()?)))
+}
+
+/// Mittelwert eines Rasters über ein Rechteck mit Bruchteilen (x0..x1, y0..y1 in Rasterpunkten).
+fn flaeche(werte: &[f32], rb: usize, rh: usize, (x0, x1): (f32, f32), (y0, y1): (f32, f32)) -> f32 {
+    let (mut summe, mut gewicht) = (0.0, 0.0);
+    for y in y0.floor().max(0.0) as usize..(y1.ceil() as usize).min(rh) {
+        let wy = (y1.min(y as f32 + 1.0) - y0.max(y as f32)).max(0.0);
+        for x in x0.floor().max(0.0) as usize..(x1.ceil() as usize).min(rb) {
+            let wx = (x1.min(x as f32 + 1.0) - x0.max(x as f32)).max(0.0);
+            summe += werte[y * rb + x] * wx * wy;
+            gewicht += wx * wy;
+        }
+    }
+    if gewicht > 0.0 { summe / gewicht } else { 0.0 }
+}
+
 impl Schrift {
+    /// Eine Schrift aus den Mustern eines anderen Programms übernehmen: je Zeichen Raster mit `rb` × `rh` Werten
+    /// (0…1, zeilenweise von oben; senkrecht die ganze Zeile, waagrecht die Zelle des Zeichens), danach das
+    /// Seitenverhältnis der Zelle (Breite / Höhe). Die Höhe der Zeile ergibt sich aus den Ziffern und
+    /// Großbuchstaben; je Zeichen werden höchstens so viele Muster übernommen, wie auch das Lernen behält.
+    pub fn aus_rastern(vorlagen: &BTreeMap<char, Vec<Vec<f32>>>, rb: usize, rh: usize) -> Schrift {
+        let brauchbar = |v: &Vec<f32>| v.len() == rb * rh + 1 && v[rb * rh] > 0.0;
+        let mut oben = Vec::new();
+        let mut unten = Vec::new();
+        for (c, proben) in vorlagen {
+            if !(c.is_ascii_digit() || c.is_uppercase()) {
+                continue;
+            }
+            for ((r0, r1), _) in proben.iter().filter(|v| brauchbar(v)).filter_map(|v| tinte(v, rb, rh)) {
+                oben.push(r0);
+                unten.push(r1 + 1);
+            }
+        }
+        oben.sort_unstable();
+        unten.sort_unstable();
+        let zo = oben.get(oben.len() * 3 / 4).copied().unwrap_or(0) as f32;
+        let zu = unten.get(unten.len() / 4).copied().unwrap_or(rh) as f32;
+        let zh = (zu - zo).max(1.0);
+        let mut muster = BTreeMap::new();
+        for (c, proben) in vorlagen {
+            let glyphen: Vec<Glyph> = proben
+                .iter()
+                .filter(|v| brauchbar(v))
+                .filter_map(|v| {
+                    let ((r0, r1), (c0, c1)) = tinte(v, rb, rh)?;
+                    let (x0, sb) = (c0 as f32, (c1 + 1 - c0) as f32);
+                    let mut raster = Vec::with_capacity(RB * RH);
+                    for ry in 0..RH {
+                        let y = (zo + ry as f32 * zh / RH as f32, zo + (ry + 1) as f32 * zh / RH as f32);
+                        for rx in 0..RB {
+                            let x = (x0 + rx as f32 * sb / RB as f32, x0 + (rx + 1) as f32 * sb / RB as f32);
+                            raster.push(flaeche(v, rb, rh, x, y));
+                        }
+                    }
+                    Some(Glyph {
+                        raster,
+                        breite: v[rb * rh] * (sb / rb as f32) / (zh / rh as f32),
+                        oben: (r0 as f32 - zo) / zh,
+                        unten: ((r1 + 1) as f32 - zo) / zh,
+                    })
+                })
+                .collect();
+            // gleichmäßig verteilt auswählen
+            let n = glyphen.len();
+            let behalten: Vec<Glyph> = if n <= MUSTER_JE_ZEICHEN {
+                glyphen
+            } else {
+                (0..MUSTER_JE_ZEICHEN).map(|i| glyphen[i * n / MUSTER_JE_ZEICHEN].clone()).collect()
+            };
+            if !behalten.is_empty() {
+                muster.insert(*c, behalten);
+            }
+        }
+        Schrift { muster }
+    }
+
     /// Nächstes Muster: Zeichen und Abstand (bis [`ERKANNT_BIS`] gilt es als erkannt; dasselbe Zeichen im selben
     /// Bild liegt meist unter 0,05).
     pub fn bestes(&self, g: &Glyph) -> Option<(char, f32)> {
@@ -961,6 +1046,41 @@ mod tests {
         // Schrift lässt sich speichern
         let json = serde_json::to_string(&s).unwrap();
         assert_eq!(serde_json::from_str::<Schrift>(&json).unwrap(), s);
+    }
+
+    #[test]
+    fn muster_aus_fremden_rastern() {
+        // Vorlagen wie aus einem anderen Programm: Zelle 10×16, Zeichen doppelt so groß, oben und unten ein Rand;
+        // die Striche dünner als im Bild – passend wird es dann nicht genau, aber als Vorschlag
+        let mut vorlagen = BTreeMap::new();
+        for c in "0123456789NEKMH/".chars() {
+            let m = super::beispiel::zeichen_5x7(c);
+            let mut v = vec![0.0f32; 160];
+            for (ry, reihe) in m.iter().enumerate() {
+                for (rx, b) in reihe.bytes().enumerate() {
+                    if b == b'#' {
+                        for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                            v[(1 + ry * 2 + dy) * 10 + rx * 2 + dx] = 1.0;
+                        }
+                    }
+                }
+            }
+            v.push(10.0 / 16.0);
+            // eine gestörte Probe (Punkt am Rand) zeigt, dass die Zeilenhöhe aus der Mehrheit kommt
+            let mut gestoert = v.clone();
+            gestoert[0] = 1.0;
+            vorlagen.insert(c, vec![v, gestoert, vec![0.5; 3]]);
+        }
+        let s = Schrift::aus_rastern(&vorlagen, 10, 16);
+        assert_eq!(s.muster.len(), 16);
+        assert!(s.muster.values().all(|m| m.len() == 2), "kaputte Probe verworfen");
+        let n = &s.muster[&'N'][0];
+        assert!((n.oben - 0.0).abs() < 0.01 && (n.unten - 1.0).abs() < 0.01, "{n:?}");
+        assert!((n.breite - 10.0 / 14.0).abs() < 0.02, "Breite der Schrift zur Zeilenhöhe: {}", n.breite);
+        let text = "N48200222E009579422 073KM/H";
+        let z = &tests_hilfe::lesen(&[text], 3)[0];
+        let gelesen: String = z.glyphen.iter().map(|g| s.bestes(g).map_or('?', |x| x.0)).collect();
+        assert_eq!(gelesen, text.replace(' ', ""));
     }
 
     #[test]
