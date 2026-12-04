@@ -122,10 +122,10 @@ impl Ausschnitt {
 /// So viele Bruchstücke werden höchstens zu einem Zeichen vereint.
 const HOECHSTENS_TEILE: usize = 3;
 /// Vereinte Bruchstücke sind höchstens so breit (Anteil der Zeilenhöhe) – breiter sind es zwei Zeichen.
-const VEREINT_BREIT_BIS: f32 = 1.05;
+const VEREINT_BREIT_BIS: f32 = 1.35;
 /// So breit (Anteil der Zeilenhöhe) dürfen vereinte Bruchstücke immer werden – auch wenn die übrigen Zeichen schmal
 /// sind (ein „M“ zerfällt in zwei Hälften).
-const BREITE_BUCHSTABEN: f32 = 0.95;
+const BREITE_BUCHSTABEN: f32 = 1.3;
 
 impl Zeile {
     /// Die Zeichen `i..i + n` als ein Zeichen: Kasten, Flächen und Merkmale.

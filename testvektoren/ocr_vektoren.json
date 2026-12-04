@@ -2,6 +2,20 @@
  "beschreibung": "Testvektoren für die Auswertung von Dashcam-Einblendungen per OCR (dc-ocr). Die Texte bilden echte Schreibweisen und OCR-Verleser verschiedener Kameras nach; Orte, Zeiten und Freitexte sind erfunden.",
  "texte": [
   {
+   "ein": "04/12/2026 10:11:12 ABCD N 51.500000 W 0.123456 63MPH",
+   "kmh": 101.4,
+   "lat": 51.5,
+   "lon": -0.123456,
+   "zeit": null
+  },
+  {
+   "ein": "N 50.100000 E 8.200000 0 mph",
+   "kmh": 0.0,
+   "lat": 50.1,
+   "lon": 8.2,
+   "zeit": null
+  },
+  {
    "ein": "O36KM/H N-:48.2716 E:10.8143 MEIN WAGEN VIOFOA139 TESTAUTO/2 HDR 03/03/2026",
    "kmh": 36.0,
    "lat": 48.2716,
