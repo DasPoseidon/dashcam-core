@@ -12,6 +12,9 @@
 //! - **BlackVue:** Buchstabe vor der Perspektive im Namen (`…_NF.mp4`): N normal, E Ereignis, M manuell, P Parkmodus
 //!   (Bewegung), I Erschütterung im Parkmodus.
 //! - **allgemein:** Ordner wie `Event`, `Emergency`, `Protected`, `Locked`, `Saved`, `SOS`, `Parking`.
+//! - **Foto beim Sichern:** Viele Kameras (Vantrue, 70mai, Viofo u. a.) legen beim Druck auf den Sicherungsknopf
+//!   zusätzlich ein Foto ab – ein G-Sensor-Ereignis tut das meist nicht. Ein Foto aus der Zeit einer gesicherten
+//!   Aufnahme spricht deshalb für „manuell“, wenn der Ordner den Grund offenlässt ([`foto_spricht_fuer_manuell`]).
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -120,6 +123,41 @@ pub fn einordnen(pfad: &Path, schreibgeschuetzt: bool) -> Einordnung {
         return Einordnung::neu(Sicherung::Gesichert, None, "schreibschutz");
     }
     Einordnung::neu(Sicherung::Ungesichert, None, "")
+}
+
+/// Foto einer Dashcam (JPEG)? Tesla-Vorschaubilder (`thumb.png`) zählen nicht.
+pub fn ist_foto(pfad: &Path) -> bool {
+    pfad.extension().is_some_and(|e| matches!(e.to_string_lossy().to_lowercase().as_str(), "jpg" | "jpeg"))
+}
+
+/// So viele Sekunden vor Beginn bzw. nach Ende einer Aufnahme zählt ein Foto noch zu ihr (Uhr auf die Sekunde,
+/// Foto beim Knopfdruck kurz vor dem Schließen der Datei).
+pub const FOTO_SPIEL_S: f64 = 3.0;
+
+/// Ist der Grund nur aus einem Ordner geraten, der Sicherungen aller Art aufnimmt (`RO`, `Event`, `Emergency`,
+/// Schreibschutz …)? Ausdrückliche Merkmale (Thinkware `evt_rec`, BlackVue `E`, Tesla) bleiben.
+fn grund_offen(e: &Einordnung) -> bool {
+    match e.merkmal.strip_prefix("ordner:") {
+        Some(o) => !matches!(o, "evt_rec" | "manual_rec" | "sos_rec" | "manual" | "sos" | "urgent"),
+        None => e.merkmal == "schreibschutz",
+    }
+}
+
+/// Gesicherte Aufnahme (`beginn_s` bis `beginn_s + dauer_s`, Zeit wie aus dem Dateinamen) und Zeiten der Fotos
+/// (gleiche Uhr, sortiert): Liegt ein Foto in der Aufnahme und lässt der Ordner den Grund offen, gilt sie als
+/// manuell gesichert (Merkmal `…+foto`). Gibt zurück, ob sich etwas geändert hat.
+pub fn foto_spricht_fuer_manuell(e: &mut Einordnung, beginn_s: f64, dauer_s: f64, fotos: &[i64]) -> bool {
+    if e.sicherung != Sicherung::Gesichert || !grund_offen(e) || !matches!(e.grund, None | Some(Grund::GSensor)) {
+        return false;
+    }
+    let (von, bis) = (beginn_s - FOTO_SPIEL_S, beginn_s + dauer_s.max(0.0) + FOTO_SPIEL_S);
+    let i = fotos.partition_point(|&f| (f as f64) < von);
+    if fotos.get(i).is_none_or(|&f| f as f64 > bis) {
+        return false;
+    }
+    e.grund = Some(Grund::Manuell);
+    e.merkmal.push_str("+foto");
+    true
 }
 
 /// BlackVue-Dateiname (Stamm ohne Endung) `20261127_161411_EF` → Art und Perspektive (`E`, `F`); auch zum Erkennen
@@ -244,6 +282,32 @@ mod tests {
         assert_eq!(tesla_grund("user_interaction_dashcam_icon_tapped"), Grund::Manuell);
         assert_eq!(tesla_grund("neuer_grund"), Grund::Sonstiger("neuer_grund".into()));
         assert!(tesla_event_lesen("kein json").is_none());
+    }
+
+    #[test]
+    fn foto_beim_sichern() {
+        let fotos = [1_000, 2_000];
+        let mut ev = einordnen(Path::new("/sd/Event/F/clip.mp4"), false);
+        assert_eq!(ev.grund, Some(Grund::GSensor));
+        assert!(foto_spricht_fuer_manuell(&mut ev, 1_990.0, 60.0, &fotos));
+        assert_eq!((ev.grund, ev.merkmal.as_str()), (Some(Grund::Manuell), "ordner:event+foto"));
+        // kein Foto in der Aufnahme
+        let mut ro = einordnen(Path::new("/DCIM/Movie/RO/clip.mp4"), false);
+        assert!(!foto_spricht_fuer_manuell(&mut ro, 1_100.0, 60.0, &fotos));
+        assert_eq!(ro.grund, None);
+        // knapp nach dem Ende
+        assert!(foto_spricht_fuer_manuell(&mut ro, 1_900.0, 98.0, &fotos));
+        // ausdrückliches Merkmal und ungesicherte Aufnahmen bleiben
+        let mut thinkware = einordnen(Path::new("/sd/evt_rec/REC_2026_11_27_16_14_11_F.MP4"), false);
+        assert!(!foto_spricht_fuer_manuell(&mut thinkware, 1_990.0, 60.0, &fotos));
+        let mut blackvue = einordnen(Path::new("/sd/Record/20261127_161411_EF.mp4"), false);
+        assert!(!foto_spricht_fuer_manuell(&mut blackvue, 1_990.0, 60.0, &fotos));
+        let mut normal = einordnen(Path::new("/DCIM/Movie/clip.mp4"), false);
+        assert!(!foto_spricht_fuer_manuell(&mut normal, 1_990.0, 60.0, &fotos));
+        let mut schutz = einordnen(Path::new("/sd/clip.mp4"), true);
+        assert!(foto_spricht_fuer_manuell(&mut schutz, 1_990.0, 60.0, &fotos));
+        assert!(ist_foto(Path::new("/DCIM/Photo/2026_1127_161411_0001F.JPG")));
+        assert!(!ist_foto(Path::new("/TeslaCam/SavedClips/x/thumb.png")));
     }
 
     #[test]
