@@ -637,14 +637,22 @@ pub fn zeilen_finden(
             Some(r) => r,
             None => {
                 // sonst (Proportionalschrift): zusammengelaufene Zeichen nach der typischen Breite teilen,
-                // Leerzeichen nach dem Abstand der Zeichenmitten
+                // Leerzeichen, wo Lücke und Abstand der Zeichenmitten beide deutlich größer als üblich sind (schmale
+                // Zeichen wie „1“ oder „/“ haben eine große Lücke, aber einen kleinen Mittenabstand)
                 let zeichen = breite_teilen(zeichen);
                 let mitte = |k: &Kasten| (k.x0 + k.x1) as f32 / 2.0;
-                let mut schritte: Vec<f32> = zeichen.windows(2).map(|w| mitte(&w[1].0) - mitte(&w[0].0)).collect();
-                schritte.sort_by(f32::total_cmp);
-                let ueblich = schritte.get(schritte.len() / 2).copied().unwrap_or(zh);
+                let schritt = |w: &[(Kasten, Vec<u32>)]| mitte(&w[1].0) - mitte(&w[0].0);
+                let luecke = |w: &[(Kasten, Vec<u32>)]| w[1].0.x0 as f32 - w[0].0.x1 as f32;
+                let median = |mut v: Vec<f32>, sonst: f32| {
+                    v.sort_by(f32::total_cmp);
+                    v.get(v.len() / 2).copied().unwrap_or(sonst)
+                };
+                let ueblich = median(zeichen.windows(2).map(schritt).collect(), zh);
+                let ueblich_luecke = median(zeichen.windows(2).map(luecke).collect(), 0.0).max(zh * 0.1);
                 let mut leer = vec![false];
-                leer.extend(zeichen.windows(2).map(|w| mitte(&w[1].0) - mitte(&w[0].0) > ueblich * 1.5));
+                leer.extend(zeichen.windows(2).map(|w| {
+                    schritt(w) > ueblich * 1.5 || (schritt(w) > ueblich * 1.2 && luecke(w) > ueblich_luecke * 1.8)
+                }));
                 (zeichen, leer)
             }
         };
