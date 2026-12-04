@@ -184,6 +184,54 @@ impl Zeile {
         Some(z)
     }
 
+    /// Nur die Teile `von..bis` der Zeile (z. B. Datum und Uhrzeit am Anfang einer längeren Zeile).
+    pub fn teil(&self, von: usize, bis: usize) -> Option<Zeile> {
+        if von >= bis || bis > self.glyphen.len() {
+            return None;
+        }
+        let k = self.zeichen[von + 1..bis].iter().fold(self.zeichen[von], |a, k| a.vereinen(k));
+        let kasten = Kasten { x0: k.x0, x1: k.x1, ..self.kasten };
+        let mut leer_vor = self.leer_vor[von..bis].to_vec();
+        leer_vor[0] = false;
+        Some(Zeile {
+            kasten,
+            glyphen: self.glyphen[von..bis].to_vec(),
+            leer_vor,
+            zeichen: self.zeichen[von..bis].to_vec(),
+            teile: self.teile[von..bis].to_vec(),
+            ausschnitt: self.ausschnitt.clone(),
+        })
+    }
+
+    /// Wie gut passt `text` zur Zeile, gemessen nur an ihr selbst: Gleiche Zeichen sollen gleich aussehen, verschiedene
+    /// verschieden. Liefert (Bestätigungen, Widersprüche) – je Zeichen, ob sein ähnlichstes anderes Zeichen der Zeile
+    /// (bei fast gleichem Aussehen) dasselbe Zeichen ist. `None`, wenn sich der Text nicht zuordnen lässt.
+    pub fn stimmigkeit(&self, text: &str) -> Option<(usize, usize)> {
+        let leer = Schrift::default();
+        let laeufe = leer.zuordnen(self, text)?;
+        let v = self.vereint(&laeufe)?;
+        let zeichen: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
+        if zeichen.len() != v.glyphen.len() {
+            return None;
+        }
+        let (mut ja, mut nein) = (0, 0);
+        for (i, g) in v.glyphen.iter().enumerate() {
+            let naechstes = v
+                .glyphen
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| *j != i)
+                .map(|(j, h)| (j, abstand(g, h)))
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            match naechstes {
+                Some((j, d)) if d <= GLEICH_BIS && zeichen[j] == zeichen[i] => ja += 1,
+                Some((j, d)) if d <= GLEICH_BIS && zeichen[j] != zeichen[i] => nein += 1,
+                _ => {}
+            }
+        }
+        Some((ja, nein))
+    }
+
     fn verschoben(mut self, dx: usize, dy: usize) -> Zeile {
         self.kasten = self.kasten.verschoben(dx, dy);
         self.zeichen = self.zeichen.iter().map(|k| k.verschoben(dx, dy)).collect();
@@ -673,6 +721,9 @@ fn abstand(a: &Glyph, b: &Glyph) -> f32 {
     raster + 0.5 * (a.breite - b.breite).abs() + 0.5 * ((a.oben - b.oben).abs() + (a.unten - b.unten).abs())
 }
 
+/// So nah sehen zwei Vorkommen desselben Zeichens im selben Bild aus ([`Zeile::stimmigkeit`]).
+const GLEICH_BIS: f32 = 0.08;
+
 /// Bis zu diesem Abstand gilt ein Zeichen als erkannt.
 pub const ERKANNT_BIS: f32 = 0.22;
 
@@ -1118,6 +1169,23 @@ mod tests {
         // die gestörte „0“ sieht aus wie die übrigen
         let frei = &tests_hilfe::lesen(&[text], 7)[0];
         assert!(abstand(&z.glyphen[2], &frei.glyphen[2]) < ERKANNT_BIS, "{}", abstand(&z.glyphen[2], &frei.glyphen[2]));
+    }
+
+    #[test]
+    fn stimmigkeit_und_teil() {
+        let z = &tests_hilfe::lesen(&["08/01/2022 16:38:13 N48"], 5)[0];
+        let (ja, nein) = z.stimmigkeit("08/01/2022 16:38:13 N48").unwrap();
+        assert!(ja >= 10 && nein == 0, "{ja} {nein}");
+        // eine Sekunde daneben: die „3“ am Ende sieht aus wie die „3“ davor, heißt aber anders
+        let (_, nein) = z.stimmigkeit("08/01/2022 16:38:14 N48").unwrap();
+        assert!(nein >= 1);
+        assert!(z.stimmigkeit("08").is_none(), "zu wenig Zeichen");
+        // Anfang der Zeile: nur Datum und Uhrzeit
+        let n = z.glyphen.len();
+        let t = z.teil(0, n - 3).unwrap();
+        assert_eq!(t.glyphen.len(), n - 3);
+        assert!(t.stimmigkeit("08/01/2022 16:38:13").is_some());
+        assert!(z.teil(3, 3).is_none() && z.teil(0, n + 1).is_none());
     }
 
     #[test]
