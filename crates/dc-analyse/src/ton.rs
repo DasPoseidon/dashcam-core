@@ -23,6 +23,9 @@ pub struct TonProfil {
     pub pegel_db: Vec<f32>,
     /// Tonhaltigkeit 0–1 (0 = Rauschen, 1 = nur Töne).
     pub tonal: Vec<f32>,
+    /// Stärkster Ton im Band (Hz) – eine Hupe hält ihre Tonhöhe, eine Stimme gleitet. Leer in älteren Profilen.
+    #[serde(default)]
+    pub hz: Vec<f32>,
 }
 
 /// Baut ein Profil aus nach und nach gelieferten Proben (mono, −1…1).
@@ -68,12 +71,14 @@ impl ProfilBauer {
         let x = &self.puffer;
         let leistung = x.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / x.len() as f64;
         self.profil.pegel_db.push((10.0 * (leistung + 1e-12).log10()) as f32);
-        self.profil.tonal.push(tonhaltigkeit(&x[..self.fft], self.rate));
+        let (tonal, hz) = tonhaltigkeit(&x[..self.fft], self.rate);
+        self.profil.tonal.push(tonal);
+        self.profil.hz.push(hz);
     }
 }
 
-/// Tonhaltigkeit eines Abschnitts (Länge: Zweierpotenz).
-fn tonhaltigkeit(x: &[f32], rate: u32) -> f32 {
+/// Tonhaltigkeit eines Abschnitts (Länge: Zweierpotenz) und Frequenz des stärksten Tons (Hz).
+fn tonhaltigkeit(x: &[f32], rate: u32) -> (f32, f32) {
     let n = x.len();
     let mut re: Vec<f64> = x
         .iter()
@@ -90,12 +95,14 @@ fn tonhaltigkeit(x: &[f32], rate: u32) -> f32 {
     let von = (250.0 / hz_je_bin).ceil() as usize;
     let bis = ((4000.0 / hz_je_bin).floor() as usize).min(n / 2);
     if bis <= von + 8 {
-        return 0.0;
+        return (0.0, 0.0);
     }
     let p: Vec<f64> = (von..=bis).map(|k| re[k] * re[k] + im[k] * im[k]).collect();
     if p.iter().sum::<f64>() <= 1e-12 {
-        return 0.0;
+        return (0.0, 0.0);
     }
+    let staerkster = (0..p.len()).max_by(|a, b| p[*a].total_cmp(&p[*b])).unwrap_or(0);
+    let hz = ((von + staerkster) as f64 * hz_je_bin) as f32;
     // weiß machen: jede Frequenz relativ zum örtlichen Median (±15 Bins) – so zählt die Färbung des Rauschens nicht
     let mut spitzen = 0.0;
     let mut summe = 0.0;
@@ -111,7 +118,7 @@ fn tonhaltigkeit(x: &[f32], rate: u32) -> f32 {
             spitzen += q;
         }
     }
-    (spitzen / summe) as f32
+    ((spitzen / summe) as f32, hz)
 }
 
 /// Radix-2-FFT an Ort und Stelle (Länge: Zweierpotenz).
@@ -200,6 +207,24 @@ fn grundpegel(pegel: &[f32]) -> Vec<f32> {
         .collect()
 }
 
+/// So viele Fenster am Anfang und Ende eines Profils zählen nicht für Hupen.
+const RAND_FENSTER: usize = 2;
+
+/// Hält der stärkste Ton in den Fenstern `a..b` seine Höhe? Die meisten Schritte von Fenster zu Fenster ändern sie um
+/// höchstens [`TONHOEHE_SPIEL`] (eine Stimme gleitet). Ohne Tonhöhen (älteres Profil) immer `true`.
+fn tonhoehe_steht(hz: &[f32], a: usize, b: usize) -> bool {
+    let Some(h) = hz.get(a..b) else { return true };
+    let schritte: Vec<bool> = h
+        .windows(2)
+        .filter(|w| w[0] > 0.0 && w[1] > 0.0)
+        .map(|w| (w[1] / w[0] - 1.0).abs() <= TONHOEHE_SPIEL)
+        .collect();
+    schritte.is_empty() || schritte.iter().filter(|s| **s).count() * 10 >= schritte.len() * 7
+}
+
+/// Erlaubte Änderung der Tonhöhe zwischen zwei Fenstern (Anteil).
+const TONHOEHE_SPIEL: f32 = 0.03;
+
 /// Laute Stellen und Hupen, zeitlich sortiert. Eine Hupe zählt nicht zusätzlich als laute Stelle.
 pub fn ereignisse(p: &TonProfil, s: &TonSchwellen) -> Vec<TonEreignis> {
     let n = p.pegel_db.len().min(p.tonal.len());
@@ -222,7 +247,9 @@ pub fn ereignisse(p: &TonProfil, s: &TonSchwellen) -> Vec<TonEreignis> {
             i += 1;
         }
         let dauer = (i - a) as f64 * dt;
-        if dauer + 1e-9 >= f64::from(s.hupe_ab_s) {
+        // direkt am Anfang oder Ende der Datei (Einschwingen des Dekoders) nicht
+        let am_rand = a < RAND_FENSTER || i + RAND_FENSTER > n;
+        if dauer + 1e-9 >= f64::from(s.hupe_ab_s) && !am_rand && tonhoehe_steht(&p.hz, a, i) {
             aus.push(TonEreignis { t_s: a as f64 * dt, art: TonArt::Hupe { dauer_s: dauer as f32 } });
             // die Umgebung (±0,5 s) gehört mit zur Hupe
             in_hupe[a.saturating_sub(5)..(i + 5).min(n)].fill(true);
@@ -319,6 +346,34 @@ mod tests {
         let max_rauschen = p.tonal[..95].iter().copied().fold(0.0, f32::max);
         assert!(max_rauschen < 0.2, "{max_rauschen}");
         assert!(p.tonal[203] > 0.7, "{}", p.tonal[203]);
+    }
+
+    #[test]
+    fn stimme_ist_keine_hupe() {
+        // wie fahrt(), aber statt der Hupe ein gleitender Ton mit Obertönen (Stimme: 220 → 330 Hz in 0,8 s)
+        let mut x = fahrt();
+        for (i, v) in x.iter_mut().enumerate() {
+            let t = i as f32 / RATE as f32;
+            if (20.0..20.8).contains(&t) {
+                *v = 0.0;
+            }
+        }
+        let mut phase = 0.0f32;
+        let anfang = 20 * RATE as usize;
+        for (i, v) in x[anfang..anfang + 4 * RATE as usize / 5].iter_mut().enumerate() {
+            let t = i as f32 / RATE as f32;
+            let f = 220.0 + 110.0 * t / 0.8;
+            phase += 2.0 * std::f32::consts::PI * f / RATE as f32;
+            for h in 1..=6 {
+                *v += 0.1 / h as f32 * (phase * h as f32).sin();
+            }
+        }
+        let p = profil(&x);
+        let e = ereignisse(&p, &TonSchwellen::default());
+        assert!(!e.iter().any(|e| matches!(e.art, TonArt::Hupe { .. })), "{e:?}");
+        // die Hupe aus fahrt() hält ihre Tonhöhe
+        let p = profil(&fahrt());
+        assert!(tonhoehe_steht(&p.hz, 201, 207), "{:?}", &p.hz[200..208]);
     }
 
     #[test]
