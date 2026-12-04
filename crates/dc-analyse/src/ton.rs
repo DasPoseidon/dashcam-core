@@ -210,17 +210,21 @@ fn grundpegel(pegel: &[f32]) -> Vec<f32> {
 /// So viele Fenster am Anfang und Ende eines Profils zählen nicht für Hupen.
 const RAND_FENSTER: usize = 2;
 
-/// Hält der stärkste Ton in den Fenstern `a..b` seine Höhe? Die meisten Schritte von Fenster zu Fenster ändern sie um
-/// höchstens [`TONHOEHE_SPIEL`] (eine Stimme gleitet). Ohne Tonhöhen (älteres Profil) immer `true`.
+/// Hält der stärkste Ton in den Fenstern `a..b` seine Höhe? Bei den meisten Fenstern kam dieselbe Tonhöhe (±
+/// [`TONHOEHE_SPIEL`]) in einem der [`TONHOEHE_RUECKBLICK`] Fenster davor schon vor – auch bei einer Zweiklang-Hupe,
+/// deren stärkster Ton zwischen beiden Klängen wechselt. Eine Stimme gleitet und wiederholt ihre Tonhöhe kaum. Ohne
+/// Tonhöhen (älteres Profil) immer `true`.
 fn tonhoehe_steht(hz: &[f32], a: usize, b: usize) -> bool {
     let Some(h) = hz.get(a..b) else { return true };
-    let schritte: Vec<bool> = h
-        .windows(2)
-        .filter(|w| w[0] > 0.0 && w[1] > 0.0)
-        .map(|w| (w[1] / w[0] - 1.0).abs() <= TONHOEHE_SPIEL)
-        .collect();
-    schritte.is_empty() || schritte.iter().filter(|s| **s).count() * 10 >= schritte.len() * 7
+    let gleich = |x: f32, y: f32| x > 0.0 && y > 0.0 && (x / y - 1.0).abs() <= TONHOEHE_SPIEL;
+    let pruefbar = (1..h.len()).filter(|k| h[*k] > 0.0).count();
+    let wieder =
+        (1..h.len()).filter(|&k| h[k.saturating_sub(TONHOEHE_RUECKBLICK)..k].iter().any(|v| gleich(h[k], *v))).count();
+    pruefbar == 0 || wieder * 10 >= pruefbar * 6
 }
+
+/// So viele Fenster zurück darf dieselbe Tonhöhe vorgekommen sein.
+const TONHOEHE_RUECKBLICK: usize = 4;
 
 /// Erlaubte Änderung der Tonhöhe zwischen zwei Fenstern (Anteil).
 const TONHOEHE_SPIEL: f32 = 0.03;
