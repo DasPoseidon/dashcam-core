@@ -28,6 +28,9 @@ const SEP: &str = r"\s*[:'=\-]{0,2}\s*";
 
 static KMH: LazyLock<Regex> =
     LazyLock::new(|| rx(r"(?i)(?<![\dOo.,:/])([\dOo](?: ?[\dOo]){0,2}(?: ?[.,] ?\d{1,2})?)\s*(?:k\s*[mw]\s*/?\s*h)"));
+/// Tempo in Meilen je Stunde („63MPH“, „63 mph“) – wird in km/h umgerechnet.
+static MPH: LazyLock<Regex> =
+    LazyLock::new(|| rx(r"(?i)(?<![\dOo.,:/])([\dOo](?: ?[\dOo]){0,2}(?: ?[.,] ?\d{1,2})?)\s*(?:m\s*p\s*h)\b"));
 static PAAR: LazyLock<Regex> = LazyLock::new(|| rx(r"(?<![\d.])(\d{1,2}\.\d{4,})\s*[,;/]\s*(\d{1,3}\.\d{4,})(?!\d)"));
 static STRICH_IM_TEMPO: LazyLock<Regex> =
     LazyLock::new(|| rx(r"(?i)(?<![\d/])(\d{1,2}) ?[/|] ?(\d)(?=\s*k\s*[mw]\s*/?\s*h)"));
@@ -244,10 +247,15 @@ pub fn auswerten(text: &str, region: &Region) -> Lesung {
     let t = koordinaten_normalisieren(&t, region);
     // „117KMH“ → „11/7KMH“ gelesen (dünne Ziffer als Strich) – sonst bliebe nur „7“
     let t = ersetzen(&STRICH_IM_TEMPO, &t, |c| format!("{}{}", g(c, 1), g(c, 2)));
-    if let Ok(Some(m)) = KMH.captures(t.as_str()) {
+    let tempo = |m: &Captures| {
         let z: String =
-            g(&m, 1).chars().filter(|c| *c != ' ').map(|c| if c == 'O' || c == 'o' { '0' } else { c }).collect();
-        aus.kmh = Some(zahl(&z)).filter(|v| !v.is_nan());
+            g(m, 1).chars().filter(|c| *c != ' ').map(|c| if c == 'O' || c == 'o' { '0' } else { c }).collect();
+        Some(zahl(&z)).filter(|v| !v.is_nan())
+    };
+    if let Ok(Some(m)) = KMH.captures(t.as_str()) {
+        aus.kmh = tempo(&m);
+    } else if let Ok(Some(m)) = MPH.captures(t.as_str()) {
+        aus.kmh = tempo(&m).map(|v| rund(v * 1.609_344, 1));
     }
     let (mut lat, mut lon) = koordinaten(&t, region);
     if lat.is_none() || lon.is_none() {
