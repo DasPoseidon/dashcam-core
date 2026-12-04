@@ -123,6 +123,9 @@ impl Ausschnitt {
 const HOECHSTENS_TEILE: usize = 3;
 /// Vereinte Bruchstücke sind höchstens so breit (Anteil der Zeilenhöhe) – breiter sind es zwei Zeichen.
 const VEREINT_BREIT_BIS: f32 = 1.05;
+/// So breit (Anteil der Zeilenhöhe) dürfen vereinte Bruchstücke immer werden – auch wenn die übrigen Zeichen schmal
+/// sind (ein „M“ zerfällt in zwei Hälften).
+const BREITE_BUCHSTABEN: f32 = 0.95;
 
 impl Zeile {
     /// Die Zeichen `i..i + n` als ein Zeichen: Kasten, Flächen und Merkmale.
@@ -139,14 +142,15 @@ impl Zeile {
     }
 
     /// So breit dürfen vereinte Bruchstücke höchstens werden: etwas mehr als die breiteren großen Zeichen der
-    /// Zeile, höchstens [`VEREINT_BREIT_BIS`] der Zeilenhöhe.
+    /// Zeile, mindestens [`BREITE_BUCHSTABEN`], höchstens [`VEREINT_BREIT_BIS`] der Zeilenhöhe.
     fn breit_bis(&self) -> f32 {
         let zh = self.kasten.hoehe() as f32;
         let mut b: Vec<usize> =
             self.zeichen.iter().filter(|k| k.hoehe() as f32 >= zh * 0.75).map(|k| k.breite()).collect();
         b.sort_unstable();
         let typisch = b.get(b.len() * 3 / 4).map_or(f32::INFINITY, |b| *b as f32 * 1.2);
-        typisch.min(zh * VEREINT_BREIT_BIS)
+        // breite Buchstaben (M, W) einer Proportionalschrift sind fast so breit wie die Zeile hoch
+        typisch.max(zh * BREITE_BUCHSTABEN).min(zh * VEREINT_BREIT_BIS)
     }
 
     /// Dürfen die Zeichen `i..i + n` ein Zeichen sein? Nicht über ein Leerzeichen hinweg, nicht breiter als
