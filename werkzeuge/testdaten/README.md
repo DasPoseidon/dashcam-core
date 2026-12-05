@@ -5,7 +5,7 @@ Alle Dateien in `testvektoren/` sind selbst erzeugt oder anonymisiert – keine 
 | Skript | Erzeugt | Braucht |
 |---|---|---|
 | `tesla_testclip.py` | `tesla_h264.mp4`, `tesla_hevc.mp4`, `tesla_erwartet.json` | ffmpeg mit libx264, libx265 |
-| `novatek_testclip.py` | `novatek_a119s.mp4`, `novatek_a129.mp4`, `novatek_erwartet.json` | ffmpeg mit libx264 |
+| `novatek_testclip.py` | `novatek_a119s.mp4`, `novatek_a129.mp4`, `novatek_e2.mp4` (Vantrue E2), `novatek_erwartet.json` | ffmpeg mit libx264 |
 
 ```bash
 python3 werkzeuge/testdaten/tesla_testclip.py testvektoren

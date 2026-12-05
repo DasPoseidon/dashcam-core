@@ -8,8 +8,11 @@
 //! - [`Variante::A119s`]: Werte ab 0x30, Status/Richtungen bei 0x48, Gleitkommawerte ab 0x4c (klassisches Novatek).
 //! - [`Variante::A119v3`]: Werte ab 0x10, Status/Richtungen bei 0x28, Gleitkommawerte ab 0x2c, Beschleunigung bei
 //!   0x3c (Viofo A119 V3, A129 u. a.).
+//! - [`Variante::Vantrue`]: Uhrzeit ab 0x10, Status bei 0x1c, Breite/Länge/Tempo/Kurs als double ab 0x20 (Richtungen
+//!   je hinter dem Wert), Datum ab 0x50, Beschleunigung in Tausendstel g ab 0x5c, dahinter ein NMEA-Satz (Vantrue E2,
+//!   Aufbau aus einer echten Datei abgeleitet).
 //!
-//! Verschlüsselte und textbasierte Varianten anderer Hersteller werden (noch) nicht gelesen.
+//! Verschlüsselte Varianten anderer Hersteller werden (noch) nicht gelesen.
 
 use dc_begleit::{Begleitdatei, Punkt};
 use dc_io::ReadAt;
@@ -22,6 +25,7 @@ use serde_json::json;
 pub enum Variante {
     A119s,
     A119v3,
+    Vantrue,
 }
 
 /// Datum und Uhrzeit laut GPS.
@@ -64,7 +68,8 @@ pub struct NovatekPunkt {
     /// Tempo in km/h (gespeichert in Knoten).
     pub kmh: f64,
     pub kurs: f64,
-    /// Beschleunigung (Rohwerte / 256), falls vorhanden.
+    /// Beschleunigung, falls vorhanden – Einheit je Kamera (Viofo: Rohwerte / 256, je nach Modell g oder m/s²;
+    /// Vantrue: g).
     pub beschleunigung: Option<[f64; 3]>,
     pub variante: Variante,
 }
@@ -93,10 +98,58 @@ fn ist_base64_oder_text(s: &[u8]) -> bool {
     base64 || text
 }
 
+/// Vantrue E2: alle Werte als double, je eine Richtungsangabe dahinter (siehe Modulbeschreibung).
+fn vantrue_lesen(b: &[u8]) -> Option<NovatekPunkt> {
+    let (status, ns, ew) = (*b.get(0x1c)?, *b.get(0x28)?, *b.get(0x38)?);
+    if !(matches!(status, b'A' | b'V')
+        && matches!(ns, b'N' | b'S')
+        && matches!(ew, b'E' | b'W')
+        && b.get(0x1d..0x20)? == [0, 0, 0]
+        && b.len() >= 0x68)
+    {
+        return None;
+    }
+    if status != b'A' {
+        return None;
+    }
+    let w = |i: usize| u32le(b, i);
+    let (stunde, minute, sekunde) = (w(0x10)?, w(0x14)?, w(0x18)?);
+    let (jahr, monat, tag) = (w(0x50)?, w(0x54)?, w(0x58)?);
+    if !(1..=12).contains(&monat) || !(1..=31).contains(&tag) || stunde > 24 || minute > 59 || sekunde > 60 {
+        return None;
+    }
+    let (lat, lon, knoten, kurs) = (f64le(b, 0x20)?, f64le(b, 0x30)?, f64le(b, 0x40)?, f64le(b, 0x48)?);
+    if !(0.0..=9000.0).contains(&lat) || !(0.0..=18000.0).contains(&lon) || !(0.0..1000.0).contains(&knoten) {
+        return None;
+    }
+    let a = |i: usize| f64::from(i32::from_le_bytes(b[i..i + 4].try_into().unwrap())) / 1000.0;
+    let beschleunigung = (b[0x5c..0x68] != [0u8; 12]).then(|| [a(0x5c), a(0x60), a(0x64)]);
+    Some(NovatekPunkt {
+        zeit: Zeit {
+            jahr: if jahr < 2000 { jahr + 2000 } else { jahr },
+            monat,
+            tag,
+            stunde,
+            minute,
+            sekunde,
+            ortszeit: false,
+        },
+        lat: if ns == b'S' { -grad(lat) } else { grad(lat) },
+        lon: if ew == b'W' { -grad(lon) } else { grad(lon) },
+        kmh: knoten * 1.852,
+        kurs,
+        beschleunigung,
+        variante: Variante::Vantrue,
+    })
+}
+
 /// Einen Block (ab dem Größenfeld) auswerten. `None` ohne GPS-Fix oder bei unbekanntem Aufbau.
 pub fn block_lesen(b: &[u8]) -> Option<NovatekPunkt> {
     if b.len() < 92 || b.get(4..12)? != b"freeGPS " {
         return None;
+    }
+    if matches!(b.get(0x1c), Some(b'A' | b'V')) && matches!(b.get(0x28), Some(b'N' | b'S')) {
+        return vantrue_lesen(b);
     }
     let richtung = |i: usize| -> Option<(bool, bool)> {
         let (a, ns, ew) = (b[i], b[i + 1], b[i + 2]);
