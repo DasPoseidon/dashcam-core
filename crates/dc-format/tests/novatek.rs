@@ -42,6 +42,11 @@ fn a129_ohne_index_durchsuchen() {
 }
 
 #[test]
+fn vantrue_e2_mit_index() {
+    pruefen("e2", Variante::Vantrue);
+}
+
+#[test]
 fn mit_index_wird_wenig_gelesen() {
     let r = Zaehler::neu(Datei::oeffnen(pfad("novatek_a119s.mp4")).unwrap());
     let film = dc_mp4::lesen(&r).unwrap();
