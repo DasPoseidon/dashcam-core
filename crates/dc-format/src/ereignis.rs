@@ -11,7 +11,10 @@
 //! - **Thinkware:** `cont_rec`, `evt_rec` (G-Sensor), `manual_rec`, `sos_rec`, `parking_rec`, `motion_timelapse_rec`.
 //! - **BlackVue:** Buchstabe vor der Perspektive im Namen (`…_NF.mp4`): N normal, E Ereignis, M manuell, P Parkmodus
 //!   (Bewegung), I Erschütterung im Parkmodus.
-//! - **allgemein:** Ordner wie `Event`, `Emergency`, `Protected`, `Locked`, `Saved`, `SOS`, `Parking`.
+//! - **Vantrue (E-Reihe):** `Normal/`, `Event/`, `Parking/`, Namen `JJJJMMTT_hhmmss_NNNN_<Art>_<Perspektive>.MP4`
+//!   mit N normal, E Ereignis, P Parkmodus. Eine Sicherung legt meist zwei Dateien ab (bis zum Auslösen und danach).
+//! - **allgemein:** Ordner wie `Event`, `Emergency`, `Protected`, `Locked`, `Saved`, `SOS`, `Parking`. Solche Ordner
+//!   nehmen manuelle und G-Sensor-Sicherungen auf – der Grund bleibt dann offen (nicht geraten).
 //! - **Foto beim Sichern:** Viele Kameras (Vantrue, 70mai, Viofo u. a.) legen beim Druck auf den Sicherungsknopf
 //!   zusätzlich ein Foto ab – ein G-Sensor-Ereignis tut das meist nicht. Ein Foto aus der Zeit einer gesicherten
 //!   Aufnahme spricht deshalb für „manuell“, wenn der Ordner den Grund offenlässt ([`foto_spricht_fuer_manuell`]).
@@ -90,9 +93,8 @@ pub fn einordnen(pfad: &Path, schreibgeschuetzt: bool) -> Einordnung {
             "ro" | "locked" | "lock" | "protected" | "protect" | "saved" | "read_only" | "readonly" => {
                 Some((Sicherung::Gesichert, None))
             }
-            "evt_rec" | "event" | "events" | "emergency" | "emer" | "impact" | "evt" => {
-                Some((Sicherung::Gesichert, Some(Grund::GSensor)))
-            }
+            "evt_rec" | "impact" => Some((Sicherung::Gesichert, Some(Grund::GSensor))),
+            "event" | "events" | "emergency" | "emer" | "evt" => Some((Sicherung::Gesichert, None)),
             "manual_rec" | "manual" => Some((Sicherung::Gesichert, Some(Grund::Manuell))),
             "sos_rec" | "sos" | "urgent" => Some((Sicherung::Gesichert, Some(Grund::Notfall))),
             "parking_rec" | "parking" | "park" | "parked" | "motion_timelapse_rec" => {
@@ -119,6 +121,17 @@ pub fn einordnen(pfad: &Path, schreibgeschuetzt: bool) -> Einordnung {
             return Einordnung::neu(s, g, format!("blackvue:{art}"));
         }
     }
+    // Vantrue: JJJJMMTT_hhmmss_NNNN_<Art>_<Perspektive> (auch flach kopiert erkennbar)
+    if let Some(art) = vantrue_art(&datei) {
+        let e = match art {
+            'E' => Some((Sicherung::Gesichert, None)),
+            'P' => Some((Sicherung::Parkmodus, None)),
+            _ => None,
+        };
+        if let Some((s, g)) = e {
+            return Einordnung::neu(s, g, format!("vantrue:{art}"));
+        }
+    }
     if schreibgeschuetzt {
         return Einordnung::neu(Sicherung::Gesichert, None, "schreibschutz");
     }
@@ -136,11 +149,27 @@ pub const FOTO_SPIEL_S: f64 = 3.0;
 
 /// Ist der Grund nur aus einem Ordner geraten, der Sicherungen aller Art aufnimmt (`RO`, `Event`, `Emergency`,
 /// Schreibschutz …)? Ausdrückliche Merkmale (Thinkware `evt_rec`, BlackVue `E`, Tesla) bleiben.
-fn grund_offen(e: &Einordnung) -> bool {
+pub fn grund_offen(e: &Einordnung) -> bool {
     match e.merkmal.strip_prefix("ordner:") {
-        Some(o) => !matches!(o, "evt_rec" | "manual_rec" | "sos_rec" | "manual" | "sos" | "urgent"),
-        None => e.merkmal == "schreibschutz",
+        Some(o) => !matches!(o, "evt_rec" | "impact" | "manual_rec" | "sos_rec" | "manual" | "sos" | "urgent"),
+        None => e.merkmal == "schreibschutz" || e.merkmal == "vantrue:E",
     }
+}
+
+/// Vantrue-Dateiname (Stamm) `20251202_110250_0626_E_A` → Art (`N`, `E`, `P`).
+pub fn vantrue_art(stamm: &str) -> Option<char> {
+    let teile: Vec<&str> = stamm.split('_').collect();
+    let [datum, zeit, nr, art, persp] = teile[..] else { return None };
+    let ziffern = |t: &str, n: usize| t.len() == n && t.bytes().all(|b| b.is_ascii_digit());
+    let einzeln = |t: &str| t.len() == 1 && t.bytes().all(|b| b.is_ascii_uppercase());
+    (ziffern(datum, 8)
+        && ziffern(zeit, 6)
+        && nr.len() >= 3
+        && nr.bytes().all(|b| b.is_ascii_digit())
+        && einzeln(art)
+        && einzeln(persp))
+    .then(|| art.chars().next())
+    .flatten()
 }
 
 /// Gesicherte Aufnahme (`beginn_s` bis `beginn_s + dauer_s`, Zeit wie aus dem Dateinamen) und Zeiten der Fotos
@@ -268,6 +297,14 @@ mod tests {
         assert_eq!(e("/sd/Protected/clip.mp4"), (Gesichert, None));
         assert_eq!(e("/sd/Ereignisse_eventual/clip.mp4"), (Ungesichert, None));
         assert_eq!(einordnen(Path::new("/sd/clip.mp4"), true).merkmal, "schreibschutz");
+        // allgemeiner Ereignis-Ordner: Grund offen; Vantrue auch flach am Namen
+        assert_eq!(e("/sd/Event/20251202_110250_0626_E_A.MP4"), (Gesichert, None));
+        assert_eq!(e("/ablage/20251202_110250_0626_E_A.MP4"), (Gesichert, None));
+        assert_eq!(e("/ablage/20251202_110250_0626_N_B.MP4"), (Ungesichert, None));
+        assert_eq!(e("/ablage/20251202_110250_0626_P_A.MP4"), (Parkmodus, None));
+        assert_eq!(e("/sd/impact/x.MP4"), (Gesichert, Some(Grund::GSensor)));
+        assert_eq!(vantrue_art("20251202_110250_0626_E_A"), Some('E'));
+        assert_eq!(vantrue_art("2026_1127_161411_0129F"), None);
     }
 
     #[test]
@@ -288,7 +325,7 @@ mod tests {
     fn foto_beim_sichern() {
         let fotos = [1_000, 2_000];
         let mut ev = einordnen(Path::new("/sd/Event/F/clip.mp4"), false);
-        assert_eq!(ev.grund, Some(Grund::GSensor));
+        assert_eq!(ev.grund, None);
         assert!(foto_spricht_fuer_manuell(&mut ev, 1_990.0, 60.0, &fotos));
         assert_eq!((ev.grund, ev.merkmal.as_str()), (Some(Grund::Manuell), "ordner:event+foto"));
         // kein Foto in der Aufnahme
