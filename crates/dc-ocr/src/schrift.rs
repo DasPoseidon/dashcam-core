@@ -271,6 +271,63 @@ impl Maske {
         Self { b, h, px, hell }
     }
 
+    /// Lange, dünne, etwa waagrechte Linien entfernen – Spiegelungen auf der Scheibe oder Kanten der Motorhaube, die
+    /// durch die Einblendung laufen, verbinden sonst alle Zeichen zu einer Fläche. Die Länge eines Pixels ist der
+    /// längste Weg durch Schrift, der je Spalte höchstens eine Zeile steigt oder fällt (auch schräge Linien); entfernt
+    /// wird, was länger als zwei Zeichenhöhen (`zh`: kleinste plausible) und nicht dicker als die Linie ist.
+    /// Senkrechte Striche der Zeichen, die die Linie kreuzt, bleiben stehen.
+    fn linien_entfernen(&mut self, zh: usize) {
+        let (lang, duenn) = (2 * zh, (zh / 3).max(2));
+        let (b, h) = (self.b, self.h);
+        // Weglänge bis hierher von links bzw. von rechts
+        let mut links = vec![0u32; self.px.len()];
+        let mut rechts = vec![0u32; self.px.len()];
+        let nachbar = |weg: &[u32], x: usize, y: usize| {
+            (y.saturating_sub(1)..(y + 2).min(h)).map(|ny| weg[ny * b + x]).max().unwrap_or(0)
+        };
+        for x in 0..b {
+            for y in 0..h {
+                if self.px[y * b + x] {
+                    links[y * b + x] = 1 + if x > 0 { nachbar(&links, x - 1, y) } else { 0 };
+                }
+            }
+        }
+        for x in (0..b).rev() {
+            for y in 0..h {
+                if self.px[y * b + x] {
+                    rechts[y * b + x] = 1 + if x + 1 < b { nachbar(&rechts, x + 1, y) } else { 0 };
+                }
+            }
+        }
+        let lang_i = |i: usize| (links[i] + rechts[i]) as usize > lang + 1;
+        // senkrechte Dicke je Pixel
+        let mut senk = vec![0usize; self.px.len()];
+        for x in 0..b {
+            let mut y = 0;
+            while y < h {
+                let e = (y..h).find(|&e| !self.px[e * b + x]).unwrap_or(h);
+                for yy in y..e {
+                    senk[yy * b + x] = e - y;
+                }
+                y = e + 1;
+            }
+        }
+        // Dicke der Linie: wie dick die langen, dünnen Stücke meist sind (zwischen den Zeichen liegt sie frei). Nur
+        // so dicke Stellen entfernen – ein waagrechter Strich eines Zeichens, den sie überdeckt, ist meist dicker.
+        let mut dicken: Vec<usize> =
+            (0..self.px.len()).filter(|&i| self.px[i] && senk[i] <= duenn && lang_i(i)).map(|i| senk[i]).collect();
+        if dicken.is_empty() {
+            return;
+        }
+        dicken.sort_unstable();
+        let dicke = dicken[dicken.len() / 2];
+        for i in 0..self.px.len() {
+            if self.px[i] && senk[i] <= dicke && lang_i(i) {
+                self.px[i] = false;
+            }
+        }
+    }
+
     /// Zusammenhängende Flächen (8er-Nachbarschaft): Kasten, Pixelzahl und Anteil dunkler Pixel im Umfeld; dazu je
     /// Pixel die Nummer seiner Fläche (+1, 0 = keine).
     fn flaechen(&self) -> (Vec<(Kasten, usize, f32)>, Vec<u32>) {
@@ -483,7 +540,8 @@ pub fn zeilen_finden(
     art: Aufbereitung,
     zeichenhoehe: (usize, usize),
 ) -> Vec<Zeile> {
-    let m = Maske::aus_rgba(rgba, breite, hoehe, art);
+    let mut m = Maske::aus_rgba(rgba, breite, hoehe, art);
+    m.linien_entfernen(zeichenhoehe.0);
     let (flaechen, marke) = m.flaechen();
     // Zeichen: plausible Höhe, nicht breiter als hoch × 1,5, nicht zu leer oder zu voll
     let gross: Vec<(Kasten, u32)> = flaechen
@@ -1100,6 +1158,28 @@ mod tests {
         let text: Vec<String> = z2.iter().map(|z| s.erkennen(z)).collect();
         assert_eq!(text, ["12/12/2021 09:45:57", "N51234567E007654321 120KM/H"]);
         assert!(z2[0].kasten.y0 < h / 10, "Kasten aufs ganze Bild bezogen");
+    }
+
+    #[test]
+    fn linie_durch_die_einblendung() {
+        // eine helle, leicht schräge Spiegelung quer durch die zweite Zeile verbindet sonst alle Zeichen
+        let (b, h) = (1920, 1080);
+        let zeilen = ["08/01/2022 16:38:13", "N48200222E009579422 073KM/H"];
+        let px = super::beispiel::bild(&zeilen, b, h, 3);
+        let (art, z) = einblendung(&px, b, h, None);
+        let mut s = Schrift::default();
+        s.lernen(&z[0], zeilen[0]).unwrap();
+        s.lernen(&z[1], zeilen[1]).unwrap();
+        let mut px2 = px.clone();
+        for x in 150..b {
+            let y = 50 + (x - 150) / 60;
+            for dy in 0..2 {
+                px2[((y + dy) * b + x) * 4..][..3].copy_from_slice(&[255, 255, 255]);
+            }
+        }
+        let (_, z2) = einblendung(&px2, b, h, Some(art));
+        let text: Vec<String> = z2.iter().map(|z| s.erkennen(z)).collect();
+        assert_eq!(text, zeilen);
     }
 
     #[test]
