@@ -1,5 +1,6 @@
-//! Interessante Stellen aus dem Ton (Lastenheft L-12): **laute Stellen** (Knall, Schlag, Schrei) und **Hupen bzw.
-//! Signaltöne**.
+//! Interessante Stellen aus dem Ton (Lastenheft L-12): **laute Stellen** (Knall, Schlag, Schrei), **Hupen bzw.
+//! Signaltöne** und der **Piepton der Dashcam** (kurz, hoch, schmalbandig – meist beim Sichern per Knopf oder
+//! G-Sensor; genauer Zeitpunkt der Sicherung).
 //!
 //! Zweistufig, damit Schwellen ohne neue Auswertung änderbar sind:
 //! 1. [`ProfilBauer`] macht aus den Proben (mono) ein kleines [`TonProfil`] – je 0,1 s Pegel und Tonhaltigkeit.
@@ -9,7 +10,7 @@
 //! **Tonhaltigkeit:** Das Spektrum im Band 250–4000 Hz wird „weiß gemacht“ (jede Frequenz geteilt durch den Median
 //! ihrer Nachbarn); gemessen wird der Anteil, der in schmalen Spitzen mindestens 10 dB über diesem Median liegt.
 //! Fahrgeräusch (Rauschen jeder Färbung) hat fast keine solchen Spitzen, eine Hupe (Grundton 300–500 Hz mit
-//! Obertönen) fast nur.
+//! Obertönen) fast nur. Für Pieptöne dasselbe noch einmal im Band 1–7,5 kHz.
 
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +27,12 @@ pub struct TonProfil {
     /// Stärkster Ton im Band (Hz) – eine Hupe hält ihre Tonhöhe, eine Stimme gleitet. Leer in älteren Profilen.
     #[serde(default)]
     pub hz: Vec<f32>,
+    /// Tonhaltigkeit im hohen Band (1–7,5 kHz, für Pieptöne). Leer in älteren Profilen.
+    #[serde(default)]
+    pub piep: Vec<f32>,
+    /// Stärkster Ton im hohen Band (Hz).
+    #[serde(default)]
+    pub piep_hz: Vec<f32>,
 }
 
 /// Baut ein Profil aus nach und nach gelieferten Proben (mono, −1…1).
@@ -71,14 +78,20 @@ impl ProfilBauer {
         let x = &self.puffer;
         let leistung = x.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / x.len() as f64;
         self.profil.pegel_db.push((10.0 * (leistung + 1e-12).log10()) as f32);
-        let (tonal, hz) = tonhaltigkeit(&x[..self.fft], self.rate);
+        let (p, hz_je_bin) = spektrum(&x[..self.fft], self.rate);
+        let (tonal, hz) = tonhaltigkeit(&p, hz_je_bin, 250.0, 4000.0);
         self.profil.tonal.push(tonal);
         self.profil.hz.push(hz);
+        let oben = (0.47 * f64::from(self.rate)).min(7500.0);
+        let (tonal, hz) = tonhaltigkeit(&p, hz_je_bin, 1000.0, oben);
+        self.profil.piep.push(tonal);
+        self.profil.piep_hz.push(hz);
     }
 }
 
-/// Tonhaltigkeit eines Abschnitts (Länge: Zweierpotenz) und Frequenz des stärksten Tons (Hz).
-fn tonhaltigkeit(x: &[f32], rate: u32) -> (f32, f32) {
+/// Leistungsspektrum eines Abschnitts (Länge: Zweierpotenz, Hann-Fenster) bis zur halben Abtastrate und die Breite
+/// eines Bins (Hz).
+fn spektrum(x: &[f32], rate: u32) -> (Vec<f64>, f64) {
     let n = x.len();
     let mut re: Vec<f64> = x
         .iter()
@@ -91,13 +104,17 @@ fn tonhaltigkeit(x: &[f32], rate: u32) -> (f32, f32) {
         .collect();
     let mut im = vec![0.0; n];
     fft(&mut re, &mut im);
-    let hz_je_bin = f64::from(rate) / n as f64;
-    let von = (250.0 / hz_je_bin).ceil() as usize;
-    let bis = ((4000.0 / hz_je_bin).floor() as usize).min(n / 2);
+    ((0..=n / 2).map(|k| re[k] * re[k] + im[k] * im[k]).collect(), f64::from(rate) / n as f64)
+}
+
+/// Tonhaltigkeit im Band `von_hz`–`bis_hz` eines Leistungsspektrums und Frequenz des stärksten Tons (Hz).
+fn tonhaltigkeit(spektrum: &[f64], hz_je_bin: f64, von_hz: f64, bis_hz: f64) -> (f32, f32) {
+    let von = (von_hz / hz_je_bin).ceil() as usize;
+    let bis = ((bis_hz / hz_je_bin).floor() as usize).min(spektrum.len().saturating_sub(1));
     if bis <= von + 8 {
         return (0.0, 0.0);
     }
-    let p: Vec<f64> = (von..=bis).map(|k| re[k] * re[k] + im[k] * im[k]).collect();
+    let p = &spektrum[von..=bis];
     if p.iter().sum::<f64>() <= 1e-12 {
         return (0.0, 0.0);
     }
@@ -170,11 +187,26 @@ pub struct TonSchwellen {
     pub hupe_ab_s: f32,
     /// … und so viel dB über dem Grundpegel.
     pub hupe_ueber_db: f32,
+    /// Piepton: Tonhaltigkeit im hohen Band ab …
+    pub piep_tonal: f32,
+    /// … höchstens so lange (s) …
+    pub piep_bis_s: f32,
+    /// … und so viel dB über dem Grundpegel.
+    pub piep_ueber_db: f32,
 }
 
 impl Default for TonSchwellen {
     fn default() -> Self {
-        Self { laut_ueber_db: 15.0, laut_ab_dbfs: -30.0, hupe_tonal: 0.5, hupe_ab_s: 0.3, hupe_ueber_db: 6.0 }
+        Self {
+            laut_ueber_db: 15.0,
+            laut_ab_dbfs: -30.0,
+            hupe_tonal: 0.5,
+            hupe_ab_s: 0.3,
+            hupe_ueber_db: 6.0,
+            piep_tonal: 0.5,
+            piep_bis_s: 0.5,
+            piep_ueber_db: 8.0,
+        }
     }
 }
 
@@ -184,6 +216,8 @@ pub enum TonArt {
     Laut { ueber_db: f32 },
     /// Hupe oder anderer anhaltender Signalton.
     Hupe { dauer_s: f32 },
+    /// Kurzer hoher Piepton (bzw. mehrere kurz hintereinander) – meist die Dashcam beim Sichern.
+    Piep { anzahl: u8, hz: f32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -235,10 +269,55 @@ pub fn ereignisse(p: &TonProfil, s: &TonSchwellen) -> Vec<TonEreignis> {
     let grund = grundpegel(&p.pegel_db[..n]);
     let dt = 1.0 / FENSTER_JE_S;
     let mut aus = Vec::new();
-    // Hupen: zusammenhängende tonhaltige, hörbar lautere Fenster
-    let tonal: Vec<bool> =
-        (0..n).map(|i| p.tonal[i] >= s.hupe_tonal && p.pegel_db[i] >= grund[i] + s.hupe_ueber_db).collect();
     let mut in_hupe = vec![false; n];
+    // Pieptöne zuerst: kurze tonhaltige Abschnitte im hohen Band; sie zählen weder als Hupe noch als laute Stelle
+    let mut in_piep = vec![false; n];
+    if p.piep.len() >= n && p.piep_hz.len() >= n {
+        let hoch: Vec<bool> = (0..n)
+            .map(|i| p.piep[i] >= s.piep_tonal && p.piep_hz[i] >= 1000.0 && p.pegel_db[i] >= grund[i] + s.piep_ueber_db)
+            .collect();
+        let max = (f64::from(s.piep_bis_s) * FENSTER_JE_S).round().max(1.0) as usize;
+        // (Beginn, Ende, Tonhöhe) je Piepton
+        let mut toene: Vec<(usize, usize, f32)> = Vec::new();
+        let mut i = 0;
+        while i < n {
+            if !hoch[i] {
+                i += 1;
+                continue;
+            }
+            let a = i;
+            while i < n && hoch[i] {
+                i += 1;
+            }
+            let am_rand = a < RAND_FENSTER || i + RAND_FENSTER > n;
+            // gleiche Tonhöhe über den Ton (±3 %)
+            let h = &p.piep_hz[a..i];
+            let mitte = h[h.len() / 2];
+            let steht = h.iter().all(|x| (x / mitte - 1.0).abs() <= 0.03);
+            if i - a <= max && !am_rand && steht {
+                toene.push((a, i, mitte));
+            }
+        }
+        // Töne mit weniger als 1,5 s Abstand gehören zusammen (Doppelpiep)
+        let mut k = 0;
+        while k < toene.len() {
+            let mut j = k;
+            while j + 1 < toene.len() && toene[j + 1].0 <= toene[j].1 + 15 {
+                j += 1;
+            }
+            let (a, e) = (toene[k].0, toene[j].1);
+            aus.push(TonEreignis {
+                t_s: a as f64 * dt,
+                art: TonArt::Piep { anzahl: (j - k + 1).min(255) as u8, hz: toene[k].2 },
+            });
+            in_piep[a.saturating_sub(2)..(e + 2).min(n)].fill(true);
+            k = j + 1;
+        }
+    }
+    // Hupen: zusammenhängende tonhaltige, hörbar lautere Fenster
+    let tonal: Vec<bool> = (0..n)
+        .map(|i| !in_piep[i] && p.tonal[i] >= s.hupe_tonal && p.pegel_db[i] >= grund[i] + s.hupe_ueber_db)
+        .collect();
     let mut i = 0;
     while i < n {
         if !tonal[i] {
@@ -260,7 +339,9 @@ pub fn ereignisse(p: &TonProfil, s: &TonSchwellen) -> Vec<TonEreignis> {
         }
     }
     // Laute Stellen: Fenster über der Schwelle, Gruppen mit Lücken < 0,5 s zusammenfassen, Zeit des Höchstwerts
-    let laut = |i: usize| !in_hupe[i] && p.pegel_db[i] >= s.laut_ab_dbfs && p.pegel_db[i] - grund[i] >= s.laut_ueber_db;
+    let laut = |i: usize| {
+        !in_hupe[i] && !in_piep[i] && p.pegel_db[i] >= s.laut_ab_dbfs && p.pegel_db[i] - grund[i] >= s.laut_ueber_db
+    };
     let mut i = 0;
     while i < n {
         if !laut(i) {
@@ -378,6 +459,37 @@ mod tests {
         // die Hupe aus fahrt() hält ihre Tonhöhe
         let p = profil(&fahrt());
         assert!(tonhoehe_steht(&p.hz, 201, 207), "{:?}", &p.hz[200..208]);
+    }
+
+    /// Fahrgeräusch mit einem Doppelpiep der Dashcam bei 15 s (2 × 0,12 s, 2,7 kHz, 0,25 s Abstand).
+    fn mit_piep(hz: f32, laenge_s: f32) -> Vec<f32> {
+        let mut x = fahrt();
+        for (i, v) in x.iter_mut().enumerate() {
+            let t = i as f32 / RATE as f32;
+            if (15.0..15.0 + laenge_s).contains(&t) || (15.25 + laenge_s..15.25 + 2.0 * laenge_s).contains(&t) {
+                *v += 0.2 * (2.0 * std::f32::consts::PI * hz * t).sin();
+            }
+        }
+        x
+    }
+
+    #[test]
+    fn piepton_der_dashcam() {
+        let p = profil(&mit_piep(2700.0, 0.12));
+        let e = ereignisse(&p, &TonSchwellen::default());
+        let piep: Vec<_> = e.iter().filter(|e| matches!(e.art, TonArt::Piep { .. })).collect();
+        assert_eq!(piep.len(), 1, "{e:?}");
+        assert!((piep[0].t_s - 15.0).abs() <= 0.11, "{e:?}");
+        assert!(matches!(piep[0].art, TonArt::Piep { anzahl: 2, hz } if (hz - 2700.0).abs() < 50.0), "{e:?}");
+        // Knall und Hupe weiter gefunden, der Piep zählt nicht als laute Stelle
+        assert_eq!(e.len(), 3, "{e:?}");
+        // ein langer Ton ist kein Piep
+        let p = profil(&mit_piep(2700.0, 1.5));
+        let e = ereignisse(&p, &TonSchwellen::default());
+        assert!(!e.iter().any(|e| matches!(e.art, TonArt::Piep { .. })), "{e:?}");
+        // Hupe und Rauschen sind kein Piep
+        let p = profil(&fahrt());
+        assert!(!ereignisse(&p, &TonSchwellen::default()).iter().any(|e| matches!(e.art, TonArt::Piep { .. })));
     }
 
     #[test]
