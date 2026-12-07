@@ -1,9 +1,11 @@
-//! Interessante Stellen aus dem Ton (Lastenheft L-12): **laute Stellen** (Knall, Schlag, Schrei), **Hupen bzw.
-//! Signaltöne** und der **Piepton der Dashcam** (kurz, hoch, schmalbandig – meist beim Sichern per Knopf oder
-//! G-Sensor; genauer Zeitpunkt der Sicherung).
+//! Interessante Stellen aus dem Ton (Lastenheft L-12): **Hupen bzw. Signaltöne** und der **Piepton der Dashcam**
+//! (kurz, hoch, schmalbandig und so laut, dass er übersteuert – meist beim Sichern per Knopf oder G-Sensor; genauer
+//! Zeitpunkt der Sicherung). Laute Stellen (Knall, Schlag) werden nicht mehr gesucht – das traf in echten Fahrten
+//! kaum.
 //!
 //! Zweistufig, damit Schwellen ohne neue Auswertung änderbar sind:
-//! 1. [`ProfilBauer`] macht aus den Proben (mono) ein kleines [`TonProfil`] – je 0,1 s Pegel und Tonhaltigkeit.
+//! 1. [`ProfilBauer`] macht aus den Proben (mono) ein kleines [`TonProfil`] – je 0,1 s Pegel, Spitze und
+//!    Tonhaltigkeit.
 //!    Das Profil wird zwischengespeichert (≈ 10 KB je Stunde).
 //! 2. [`ereignisse`] findet darin mit [`TonSchwellen`] die Stellen.
 //!
@@ -33,6 +35,9 @@ pub struct TonProfil {
     /// Stärkster Ton im hohen Band (Hz).
     #[serde(default)]
     pub piep_hz: Vec<f32>,
+    /// Höchster Betrag einer Probe in dBFS (0 = Vollaussteuerung). Leer in älteren Profilen.
+    #[serde(default)]
+    pub spitze_db: Vec<f32>,
 }
 
 /// Baut ein Profil aus nach und nach gelieferten Proben (mono, −1…1).
@@ -78,6 +83,8 @@ impl ProfilBauer {
         let x = &self.puffer;
         let leistung = x.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / x.len() as f64;
         self.profil.pegel_db.push((10.0 * (leistung + 1e-12).log10()) as f32);
+        let spitze = x.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        self.profil.spitze_db.push(20.0 * (spitze + 1e-9).log10());
         let (p, hz_je_bin) = spektrum(&x[..self.fft], self.rate);
         let (tonal, hz) = tonhaltigkeit(&p, hz_je_bin, 250.0, 4000.0);
         self.profil.tonal.push(tonal);
@@ -177,10 +184,6 @@ fn fft(re: &mut [f64], im: &mut [f64]) {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TonSchwellen {
-    /// Laut: so viel dB über dem Grundpegel der Umgebung (Median über ±15 s) …
-    pub laut_ueber_db: f32,
-    /// … und mindestens so laut (dBFS).
-    pub laut_ab_dbfs: f32,
     /// Hupe: Tonhaltigkeit ab …
     pub hupe_tonal: f32,
     /// … über mindestens so lange (s) …
@@ -191,29 +194,29 @@ pub struct TonSchwellen {
     pub piep_tonal: f32,
     /// … höchstens so lange (s) …
     pub piep_bis_s: f32,
-    /// … und so viel dB über dem Grundpegel.
+    /// … und so viel dB über dem Grundpegel (Median über ±15 s) …
     pub piep_ueber_db: f32,
+    /// … und mit einer Spitze ab so viel dBFS: Der Piepton der Kamera ist so laut, dass er übersteuert – Blinker,
+    /// Scheibenwischer und andere Geräusche im Auto nicht.
+    pub piep_spitze_dbfs: f32,
 }
 
 impl Default for TonSchwellen {
     fn default() -> Self {
         Self {
-            laut_ueber_db: 15.0,
-            laut_ab_dbfs: -30.0,
             hupe_tonal: 0.5,
             hupe_ab_s: 0.3,
             hupe_ueber_db: 6.0,
             piep_tonal: 0.5,
             piep_bis_s: 0.5,
             piep_ueber_db: 8.0,
+            piep_spitze_dbfs: -2.0,
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum TonArt {
-    /// Laute Stelle: Spitze so viel dB über dem Grundpegel.
-    Laut { ueber_db: f32 },
     /// Hupe oder anderer anhaltender Signalton.
     Hupe { dauer_s: f32 },
     /// Kurzer hoher Piepton (bzw. mehrere kurz hintereinander) – meist die Dashcam beim Sichern.
@@ -263,14 +266,13 @@ const TONHOEHE_RUECKBLICK: usize = 4;
 /// Erlaubte Änderung der Tonhöhe zwischen zwei Fenstern (Anteil).
 const TONHOEHE_SPIEL: f32 = 0.03;
 
-/// Laute Stellen und Hupen, zeitlich sortiert. Eine Hupe zählt nicht zusätzlich als laute Stelle.
+/// Pieptöne und Hupen, zeitlich sortiert.
 pub fn ereignisse(p: &TonProfil, s: &TonSchwellen) -> Vec<TonEreignis> {
     let n = p.pegel_db.len().min(p.tonal.len());
     let grund = grundpegel(&p.pegel_db[..n]);
     let dt = 1.0 / FENSTER_JE_S;
     let mut aus = Vec::new();
-    let mut in_hupe = vec![false; n];
-    // Pieptöne zuerst: kurze tonhaltige Abschnitte im hohen Band; sie zählen weder als Hupe noch als laute Stelle
+    // Pieptöne zuerst: kurze tonhaltige, übersteuerte Abschnitte im hohen Band; sie zählen nicht als Hupe
     let mut in_piep = vec![false; n];
     if p.piep.len() >= n && p.piep_hz.len() >= n {
         let hoch: Vec<bool> = (0..n)
@@ -294,7 +296,11 @@ pub fn ereignisse(p: &TonProfil, s: &TonSchwellen) -> Vec<TonEreignis> {
             let h = &p.piep_hz[a..i];
             let mitte = h[h.len() / 2];
             let steht = h.iter().all(|x| (x / mitte - 1.0).abs() <= 0.03);
-            if i - a <= max && !am_rand && steht {
+            // übersteuert (±1 Fenster, weil der Ton das Fenster nicht ganz füllen muss); ältere Profile ohne Spitzen
+            // gelten als nicht übersteuert
+            let spitze = p.spitze_db.get(a.saturating_sub(1)..(i + 1).min(n)).unwrap_or(&[]);
+            let laut = spitze.iter().any(|d| *d >= s.piep_spitze_dbfs);
+            if i - a <= max && !am_rand && steht && laut {
                 toene.push((a, i, mitte));
             }
         }
@@ -334,33 +340,7 @@ pub fn ereignisse(p: &TonProfil, s: &TonSchwellen) -> Vec<TonEreignis> {
         let am_rand = a < RAND_FENSTER || i + RAND_FENSTER > n;
         if dauer + 1e-9 >= f64::from(s.hupe_ab_s) && !am_rand && tonhoehe_steht(&p.hz, a, i) {
             aus.push(TonEreignis { t_s: a as f64 * dt, art: TonArt::Hupe { dauer_s: dauer as f32 } });
-            // die Umgebung (±0,5 s) gehört mit zur Hupe
-            in_hupe[a.saturating_sub(5)..(i + 5).min(n)].fill(true);
         }
-    }
-    // Laute Stellen: Fenster über der Schwelle, Gruppen mit Lücken < 0,5 s zusammenfassen, Zeit des Höchstwerts
-    let laut = |i: usize| {
-        !in_hupe[i] && !in_piep[i] && p.pegel_db[i] >= s.laut_ab_dbfs && p.pegel_db[i] - grund[i] >= s.laut_ueber_db
-    };
-    let mut i = 0;
-    while i < n {
-        if !laut(i) {
-            i += 1;
-            continue;
-        }
-        let (mut best, mut ende) = (i, i);
-        let mut j = i;
-        while j < n && j <= ende + 5 {
-            if laut(j) {
-                ende = j;
-                if p.pegel_db[j] - grund[j] > p.pegel_db[best] - grund[best] {
-                    best = j;
-                }
-            }
-            j += 1;
-        }
-        aus.push(TonEreignis { t_s: best as f64 * dt, art: TonArt::Laut { ueber_db: p.pegel_db[best] - grund[best] } });
-        i = ende + 1;
     }
     aus.sort_by(|a, b| a.t_s.total_cmp(&b.t_s));
     aus
@@ -418,15 +398,15 @@ mod tests {
     }
 
     #[test]
-    fn knall_und_hupe_finden() {
+    fn hupe_finden_knall_nicht() {
         let p = profil(&fahrt());
         assert_eq!(p.pegel_db.len(), 300);
+        assert_eq!(p.spitze_db.len(), 300);
+        // nur die Hupe; der Knall ist kein Ereignis
         let e = ereignisse(&p, &TonSchwellen::default());
-        assert_eq!(e.len(), 2, "{e:?}");
-        assert!((e[0].t_s - 10.0).abs() <= 0.11, "{e:?}");
-        assert!(matches!(e[0].art, TonArt::Laut { ueber_db } if ueber_db > 15.0));
-        assert!((e[1].t_s - 20.0).abs() <= 0.11, "{e:?}");
-        assert!(matches!(e[1].art, TonArt::Hupe { dauer_s } if (dauer_s - 0.8).abs() <= 0.21), "{e:?}");
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!((e[0].t_s - 20.0).abs() <= 0.11, "{e:?}");
+        assert!(matches!(e[0].art, TonArt::Hupe { dauer_s } if (dauer_s - 0.8).abs() <= 0.21), "{e:?}");
         // Rauschen gilt nicht als tonhaltig
         let max_rauschen = p.tonal[..95].iter().copied().fold(0.0, f32::max);
         assert!(max_rauschen < 0.2, "{max_rauschen}");
@@ -461,13 +441,14 @@ mod tests {
         assert!(tonhoehe_steht(&p.hz, 201, 207), "{:?}", &p.hz[200..208]);
     }
 
-    /// Fahrgeräusch mit einem Doppelpiep der Dashcam bei 15 s (2 × 0,12 s, 2,7 kHz, 0,25 s Abstand).
-    fn mit_piep(hz: f32, laenge_s: f32) -> Vec<f32> {
+    /// Fahrgeräusch mit einem Doppelton bei 15 s (2 × `laenge_s`, 0,25 s Abstand). Mit `amplitude` über 1 übersteuert
+    /// er wie der Piepton der Dashcam (abgeschnitten bei ±1), leiser ist er wie ein Blinker oder Gong im Auto.
+    fn mit_piep(hz: f32, laenge_s: f32, amplitude: f32) -> Vec<f32> {
         let mut x = fahrt();
         for (i, v) in x.iter_mut().enumerate() {
             let t = i as f32 / RATE as f32;
             if (15.0..15.0 + laenge_s).contains(&t) || (15.25 + laenge_s..15.25 + 2.0 * laenge_s).contains(&t) {
-                *v += 0.2 * (2.0 * std::f32::consts::PI * hz * t).sin();
+                *v = (*v + amplitude * (2.0 * std::f32::consts::PI * hz * t).sin()).clamp(-1.0, 1.0);
             }
         }
         x
@@ -475,16 +456,23 @@ mod tests {
 
     #[test]
     fn piepton_der_dashcam() {
-        let p = profil(&mit_piep(2700.0, 0.12));
+        let p = profil(&mit_piep(2700.0, 0.12, 1.5));
         let e = ereignisse(&p, &TonSchwellen::default());
         let piep: Vec<_> = e.iter().filter(|e| matches!(e.art, TonArt::Piep { .. })).collect();
         assert_eq!(piep.len(), 1, "{e:?}");
         assert!((piep[0].t_s - 15.0).abs() <= 0.11, "{e:?}");
         assert!(matches!(piep[0].art, TonArt::Piep { anzahl: 2, hz } if (hz - 2700.0).abs() < 50.0), "{e:?}");
-        // Knall und Hupe weiter gefunden, der Piep zählt nicht als laute Stelle
-        assert_eq!(e.len(), 3, "{e:?}");
+        // die Hupe weiter gefunden
+        assert_eq!(e.len(), 2, "{e:?}");
+        // derselbe Ton, deutlich hörbar, aber nicht übersteuert (Blinker, Gong): kein Piep
+        let p = profil(&mit_piep(2700.0, 0.12, 0.2));
+        let e = ereignisse(&p, &TonSchwellen::default());
+        assert!(!e.iter().any(|e| matches!(e.art, TonArt::Piep { .. })), "{e:?}");
+        // mit großzügiger Schwelle für die Spitze wieder einer
+        let s = TonSchwellen { piep_spitze_dbfs: -20.0, ..Default::default() };
+        assert!(ereignisse(&p, &s).iter().any(|e| matches!(e.art, TonArt::Piep { anzahl: 2, .. })));
         // ein langer Ton ist kein Piep
-        let p = profil(&mit_piep(2700.0, 1.5));
+        let p = profil(&mit_piep(2700.0, 1.5, 1.5));
         let e = ereignisse(&p, &TonSchwellen::default());
         assert!(!e.iter().any(|e| matches!(e.art, TonArt::Piep { .. })), "{e:?}");
         // Hupe und Rauschen sind kein Piep
@@ -495,8 +483,8 @@ mod tests {
     #[test]
     fn schwellen_wirken() {
         let p = profil(&fahrt());
-        // strenger: der Knall reicht nicht mehr, die Hupe muss länger dauern
-        let s = TonSchwellen { laut_ueber_db: 60.0, hupe_ab_s: 2.0, ..Default::default() };
+        // strenger: die Hupe muss länger dauern
+        let s = TonSchwellen { hupe_ab_s: 2.0, ..Default::default() };
         assert!(ereignisse(&p, &s).is_empty());
         // Stille: nichts
         let leise = profil(&vec![0.0; 5 * RATE as usize]);
