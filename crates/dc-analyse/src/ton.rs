@@ -13,6 +13,13 @@
 //! ihrer Nachbarn); gemessen wird der Anteil, der in schmalen Spitzen mindestens 10 dB über diesem Median liegt.
 //! Fahrgeräusch (Rauschen jeder Färbung) hat fast keine solchen Spitzen, eine Hupe (Grundton 300–500 Hz mit
 //! Obertönen) fast nur. Für Pieptöne dasselbe noch einmal im Band 1–7,5 kHz.
+//!
+//! **Piepton:** Der Signalton einer Dashcam ist ein Grundton (meist 1–4 kHz) mit Oberton beim Doppelten und ohne
+//! tieferen Grundton darunter; oft mehrere kurze Pulse (40–60 ms) gleicher Höhe. Musik und Stimmen haben ihren
+//! Grundton fast immer tiefer – ihr stärkster Ton im hohen Band ist ein Oberton, unter dem bei der Hälfte bis einem
+//! Fünftel ein kaum schwächerer liegt. Für kurze Pulse wird jedes Fenster (samt Ende des vorigen) in sich
+//! überlappenden Stücken untersucht. Ein Piepton zählt, wenn er übersteuert, oder als gleichmäßige Folge aus
+//! mindestens drei kurzen Pulsen gleicher Höhe mit Oberton – so auch in lauter Musik.
 
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +45,35 @@ pub struct TonProfil {
     /// Höchster Betrag einer Probe in dBFS (0 = Vollaussteuerung). Leer in älteren Profilen.
     #[serde(default)]
     pub spitze_db: Vec<f32>,
+    /// Wie weit der stärkste hohe Ton (`piep_hz`) über seiner Umgebung im Spektrum liegt (dB). Leer in älteren
+    /// Profilen.
+    #[serde(default)]
+    pub piep_hervor_db: Vec<f32>,
+    /// Dasselbe beim Doppelten von `piep_hz` (Oberton; 0, wenn außerhalb des Bands).
+    #[serde(default)]
+    pub piep_oberton_db: Vec<f32>,
+    /// Stärkste Linie bei der Hälfte, einem Drittel, Viertel oder Fünftel von `piep_hz` relativ zum Ton selbst (dB,
+    /// Leistung; −60, wenn dort keine Linie hervortritt) – ein tieferer Grundton, wie bei Obertönen von Musik.
+    #[serde(default)]
+    pub piep_unterton_db: Vec<f32>,
+}
+
+impl TonProfil {
+    /// Hat das Profil alle Werte dieser Fassung (sonst neu berechnen)? Ein leeres Profil (Datei ohne Ton) auch.
+    pub fn vollstaendig(&self) -> bool {
+        let n = self.tonal.len();
+        [
+            self.hz.len(),
+            self.piep.len(),
+            self.piep_hz.len(),
+            self.spitze_db.len(),
+            self.piep_hervor_db.len(),
+            self.piep_oberton_db.len(),
+            self.piep_unterton_db.len(),
+        ]
+        .iter()
+        .all(|l| *l == n)
+    }
 }
 
 /// Baut ein Profil aus nach und nach gelieferten Proben (mono, −1…1).
@@ -46,6 +82,8 @@ pub struct ProfilBauer {
     fenster: usize,
     fft: usize,
     puffer: Vec<f32>,
+    /// Ende des vorigen Fensters (halbe FFT-Länge): ein Puls über der Fenstergrenze liegt so ganz in einem Stück
+    vorher: Vec<f32>,
     profil: TonProfil,
 }
 
@@ -55,7 +93,14 @@ impl ProfilBauer {
         let fenster = (f64::from(rate) / FENSTER_JE_S).round().max(16.0) as usize;
         // größte Zweierpotenz, die ins Fenster passt
         let fft = 1usize << (usize::BITS - 1 - fenster.leading_zeros());
-        Self { rate, fenster, fft, puffer: Vec::with_capacity(fenster), profil: TonProfil::default() }
+        Self {
+            rate,
+            fenster,
+            fft,
+            puffer: Vec::with_capacity(fenster),
+            vorher: Vec::new(),
+            profil: TonProfil::default(),
+        }
     }
 
     pub fn hinzufuegen(&mut self, mut proben: &[f32]) {
@@ -89,10 +134,40 @@ impl ProfilBauer {
         let (tonal, hz) = tonhaltigkeit(&p, hz_je_bin, 250.0, 4000.0);
         self.profil.tonal.push(tonal);
         self.profil.hz.push(hz);
+        // hohes Band: überlappende Stücke über das Fenster (samt Ende des vorigen), das mit dem stärksten Ton – ein
+        // kurzer Puls liegt so in einem Stück ganz und mittig
         let oben = (0.47 * f64::from(self.rate)).min(7500.0);
-        let (tonal, hz) = tonhaltigkeit(&p, hz_je_bin, 1000.0, oben);
+        let staerke = |q: &[f64]| {
+            let (von, bis) = ((1000.0 / hz_je_bin) as usize, ((oben / hz_je_bin) as usize).min(q.len()));
+            q.get(von..bis).unwrap_or(&[]).iter().copied().fold(0.0, f64::max)
+        };
+        let erweitert: Vec<f32> = self.vorher.iter().chain(x.iter()).copied().collect();
+        let schritt = (self.fft / 4).max(1);
+        let letzter = erweitert.len() - self.fft;
+        let mut q = p.clone();
+        let mut beste = staerke(&q);
+        for start in (0..letzter).step_by(schritt).chain([letzter]) {
+            let s = spektrum(&erweitert[start..start + self.fft], self.rate).0;
+            let st = staerke(&s);
+            if st > beste {
+                (q, beste) = (s, st);
+            }
+        }
+        let q = &q;
+        let (tonal, hz) = tonhaltigkeit(q, hz_je_bin, 1000.0, oben);
         self.profil.piep.push(tonal);
         self.profil.piep_hz.push(hz);
+        let bei = |f: f64| hervor_db(q, (f / hz_je_bin).round() as usize);
+        let f = f64::from(hz);
+        self.profil.piep_hervor_db.push(if hz > 0.0 { bei(f) } else { 0.0 });
+        self.profil.piep_oberton_db.push(if hz > 0.0 && 2.0 * f <= oben { bei(2.0 * f) } else { 0.0 });
+        let unterton = (2..=5)
+            .map(|k| f / f64::from(k))
+            .filter(|u| bei(*u) >= PIEP_UNTERTON_DB)
+            .map(|u| linie_db(q, (u / hz_je_bin).round() as usize) - linie_db(q, (f / hz_je_bin).round() as usize))
+            .fold(-60.0f32, f32::max);
+        self.profil.piep_unterton_db.push(if hz > 0.0 { unterton } else { -60.0 });
+        self.vorher = x[x.len() - self.fft / 2..].to_vec();
     }
 }
 
@@ -143,6 +218,25 @@ fn tonhaltigkeit(spektrum: &[f64], hz_je_bin: f64, von_hz: f64, bis_hz: f64) -> 
         }
     }
     ((spitzen / summe) as f32, hz)
+}
+
+/// Wie weit das Spektrum um Bin `bin` (±2 Bins) über dem Median seiner Umgebung (±15 Bins) liegt, in dB (mindestens
+/// 0).
+fn hervor_db(spektrum: &[f64], bin: usize) -> f32 {
+    if bin < 3 || bin + 3 >= spektrum.len() {
+        return 0.0;
+    }
+    let spitze = spektrum[bin - 2..=bin + 2].iter().copied().fold(0.0, f64::max);
+    let mut umgebung: Vec<f64> = spektrum[bin.saturating_sub(15)..(bin + 16).min(spektrum.len())].to_vec();
+    let m = umgebung.len() / 2;
+    let median = umgebung.select_nth_unstable_by(m, f64::total_cmp).1.max(1e-30);
+    (10.0 * (spitze / median).log10()).max(0.0) as f32
+}
+
+/// Leistung der stärksten Linie um `bin` (±2 Bins) in dB.
+fn linie_db(spektrum: &[f64], bin: usize) -> f32 {
+    let p = spektrum.get(bin.saturating_sub(2)..(bin + 3).min(spektrum.len())).unwrap_or(&[]);
+    (10.0 * (p.iter().copied().fold(0.0, f64::max) + 1e-30).log10()) as f32
 }
 
 /// Radix-2-FFT an Ort und Stelle (Länge: Zweierpotenz).
@@ -244,6 +338,26 @@ fn grundpegel(pegel: &[f32]) -> Vec<f32> {
         .collect()
 }
 
+/// Ein Piepton liegt mindestens so viel dB über seiner Umgebung im Spektrum (schmal) …
+const PIEP_HERVOR_DB: f32 = 15.0;
+/// … ohne tieferen Grundton (bei der Hälfte bis einem Fünftel; zählt ab so viel dB über seiner Umgebung) …
+const PIEP_UNTERTON_DB: f32 = 8.0;
+/// … der höchstens so viel dB schwächer ist als der Ton (Musik: der Grundton ist meist stärker als sein Oberton) …
+const PIEP_UNTERTON_ABSTAND_DB: f32 = 10.0;
+/// … und hat oft einen Oberton beim Doppelten ab so viel dB.
+const PIEP_OBERTON_DB: f32 = 10.0;
+/// Ab so vielen Pulsen gleicher Höhe zählt eine Folge mit Oberton als Piepton, auch ohne Übersteuern – wenn die
+/// Pulse kurz sind (höchstens so viele Fenster) und gleichmäßig aufeinander folgen.
+pub const PIEP_PULSFOLGE: usize = 3;
+const PIEP_PULS_FENSTER: usize = 2;
+
+/// Folgen die Töne (Beginn, Ende, …) im gleichen Takt aufeinander (±1 Fenster)?
+fn gleichmaessig(toene: &[(usize, usize, f32, bool, bool)]) -> bool {
+    let abstaende: Vec<usize> = toene.windows(2).map(|w| w[1].0 - w[0].0).collect();
+    let (min, max) = (abstaende.iter().min(), abstaende.iter().max());
+    matches!((min, max), (Some(a), Some(b)) if b - a <= 1)
+}
+
 /// So viele Fenster am Anfang und Ende eines Profils zählen nicht für Hupen.
 const RAND_FENSTER: usize = 2;
 
@@ -275,20 +389,28 @@ pub fn ereignisse(p: &TonProfil, s: &TonSchwellen) -> Vec<TonEreignis> {
     // Pieptöne zuerst: kurze tonhaltige, übersteuerte Abschnitte im hohen Band; sie zählen nicht als Hupe
     let mut in_piep = vec![false; n];
     if p.piep.len() >= n && p.piep_hz.len() >= n {
+        // neuere Profile: Grundton mit Oberton, ohne tieferen Grundton (sonst nur Tonhaltigkeit und Pegel)
+        let merkmale = p.piep_hervor_db.len() >= n && p.piep_oberton_db.len() >= n && p.piep_unterton_db.len() >= n;
+        let reiner_ton = |i: usize| {
+            !merkmale || (p.piep_hervor_db[i] >= PIEP_HERVOR_DB && p.piep_unterton_db[i] < -PIEP_UNTERTON_ABSTAND_DB)
+        };
+        let oberton = |i: usize| merkmale && p.piep_oberton_db[i] >= PIEP_OBERTON_DB;
+        let lauter = |i: usize| p.pegel_db[i] >= grund[i] + s.piep_ueber_db;
         let hoch: Vec<bool> = (0..n)
-            .map(|i| p.piep[i] >= s.piep_tonal && p.piep_hz[i] >= 1000.0 && p.pegel_db[i] >= grund[i] + s.piep_ueber_db)
+            .map(|i| p.piep[i] >= s.piep_tonal && p.piep_hz[i] >= 1000.0 && reiner_ton(i) && (lauter(i) || oberton(i)))
             .collect();
         let max = (f64::from(s.piep_bis_s) * FENSTER_JE_S).round().max(1.0) as usize;
-        // (Beginn, Ende, Tonhöhe) je Piepton
-        let mut toene: Vec<(usize, usize, f32)> = Vec::new();
+        // je Piepton: Beginn, Ende, Tonhöhe, laut (übersteuert und lauter als der Grund), mit Oberton
+        let mut toene: Vec<(usize, usize, f32, bool, bool)> = Vec::new();
         let mut i = 0;
         while i < n {
             if !hoch[i] {
                 i += 1;
                 continue;
             }
+            // ein Ton endet auch, wo die Tonhöhe springt (Musik gleich daneben)
             let a = i;
-            while i < n && hoch[i] {
+            while i < n && hoch[i] && (p.piep_hz[i] / p.piep_hz[a] - 1.0).abs() <= 0.03 {
                 i += 1;
             }
             let am_rand = a < RAND_FENSTER || i + RAND_FENSTER > n;
@@ -299,25 +421,45 @@ pub fn ereignisse(p: &TonProfil, s: &TonSchwellen) -> Vec<TonEreignis> {
             // übersteuert (±1 Fenster, weil der Ton das Fenster nicht ganz füllen muss); ältere Profile ohne Spitzen
             // gelten als nicht übersteuert
             let spitze = p.spitze_db.get(a.saturating_sub(1)..(i + 1).min(n)).unwrap_or(&[]);
-            let laut = spitze.iter().any(|d| *d >= s.piep_spitze_dbfs);
-            if i - a <= max && !am_rand && steht && laut {
-                toene.push((a, i, mitte));
+            let laut = spitze.iter().any(|d| *d >= s.piep_spitze_dbfs) && (a..i).any(lauter);
+            let mit_oberton = (a..i).any(oberton);
+            if i - a <= max && !am_rand && steht {
+                toene.push((a, i, mitte, laut, mit_oberton));
             }
         }
-        // Töne mit weniger als 1,5 s Abstand gehören zusammen (Doppelpiep)
-        let mut k = 0;
-        while k < toene.len() {
-            let mut j = k;
-            while j + 1 < toene.len() && toene[j + 1].0 <= toene[j].1 + 15 {
-                j += 1;
+        // Töne gleicher Höhe (±2 %) mit weniger als 1,5 s Abstand gehören zusammen (Doppelpiep, Pulsfolge). Ein
+        // Piepton ist laut genug, um zu übersteuern – oder eine Folge aus mindestens drei Pulsen mit Oberton (so
+        // auch in lauter Musik zu erkennen).
+        // Töne anderer Höhe dazwischen (Musik) unterbrechen eine Folge nicht.
+        let gleich_hoch = |x: f32, y: f32| (x / y - 1.0).abs() <= 0.02;
+        let mut vergeben = vec![false; toene.len()];
+        for k in 0..toene.len() {
+            if vergeben[k] {
+                continue;
             }
-            let (a, e) = (toene[k].0, toene[j].1);
-            aus.push(TonEreignis {
-                t_s: a as f64 * dt,
-                art: TonArt::Piep { anzahl: (j - k + 1).min(255) as u8, hz: toene[k].2 },
-            });
-            in_piep[a.saturating_sub(2)..(e + 2).min(n)].fill(true);
-            k = j + 1;
+            let mut gruppe = vec![toene[k]];
+            for (m, t) in toene.iter().enumerate().skip(k + 1) {
+                let letzter = gruppe[gruppe.len() - 1];
+                if t.0 > letzter.1 + 15 {
+                    break;
+                }
+                if !vergeben[m] && gleich_hoch(t.2, toene[k].2) {
+                    vergeben[m] = true;
+                    gruppe.push(*t);
+                }
+            }
+            let pulsfolge = gruppe.len() >= PIEP_PULSFOLGE
+                && gruppe.iter().filter(|t| t.4).count() * 2 > gruppe.len()
+                && gruppe.iter().all(|t| t.1 - t.0 <= PIEP_PULS_FENSTER)
+                && gleichmaessig(&gruppe);
+            if gruppe.iter().any(|t| t.3) || pulsfolge {
+                let (a, e) = (gruppe[0].0, gruppe[gruppe.len() - 1].1);
+                aus.push(TonEreignis {
+                    t_s: a as f64 * dt,
+                    art: TonArt::Piep { anzahl: gruppe.len().min(255) as u8, hz: toene[k].2 },
+                });
+                in_piep[a.saturating_sub(2)..(e + 2).min(n)].fill(true);
+            }
         }
     }
     // Hupen: zusammenhängende tonhaltige, hörbar lautere Fenster
@@ -397,6 +539,67 @@ mod tests {
         b.fertig()
     }
 
+    /// 20 s laute Musik: alle 0,25 s ein neuer Dreiklang (Grundtöne 200–900 Hz, je acht Obertöne), dazu
+    /// Schlagzeug (kurze Rauschstöße); Spitzen bis an die Vollaussteuerung.
+    fn musik(saat: u64) -> Vec<f32> {
+        let mut z = Zufall(saat);
+        let tonleiter =
+            [220.0f32, 247.0, 262.0, 294.0, 330.0, 349.0, 392.0, 440.0, 494.0, 523.0, 587.0, 659.0, 784.0, 880.0];
+        let mut akkord = [0.0f32; 3];
+        (0..20 * RATE)
+            .map(|i| {
+                let t = i as f32 / RATE as f32;
+                if i % (RATE / 4) == 0 {
+                    for f in akkord.iter_mut() {
+                        *f = tonleiter[((z.naechster() + 1.0) * 7.0) as usize % tonleiter.len()];
+                    }
+                }
+                let mut x = 0.0;
+                for f in akkord {
+                    for h in 1..=8 {
+                        x += 0.12 / h as f32 * (2.0 * std::f32::consts::PI * f * h as f32 * t).sin();
+                    }
+                }
+                // Schlag auf jede Viertel: 30 ms Rauschen
+                if t % 0.5 < 0.03 {
+                    x += z.naechster() * 0.6;
+                }
+                x.clamp(-1.0, 1.0)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn pulsfolge_in_musik() {
+        // Musik allein: kein Piepton (Obertöne der Noten haben ihren Grundton darunter)
+        for saat in [0x1234_5678_9abc_def1, 0x0bad_cafe_f00d_1234, 0x7777_1111_3333_5555] {
+            let e = ereignisse(&profil(&musik(saat)), &TonSchwellen::default());
+            assert!(!e.iter().any(|e| matches!(e.art, TonArt::Piep { .. })), "{saat:x}: {e:?}");
+        }
+        let m = musik(0x9e37_79b9_7f4a_7c15);
+        let e = ereignisse(&profil(&m), &TonSchwellen::default());
+        assert!(!e.iter().any(|e| matches!(e.art, TonArt::Piep { .. })), "{e:?}");
+        // dazu die Pulsfolge der Dashcam: 5 × 50 ms, alle 0,5 s, 2030 Hz mit Oberton 4060 Hz, ab 10,2 s
+        let mut x = m.clone();
+        for (i, v) in x.iter_mut().enumerate() {
+            let t = i as f32 / RATE as f32;
+            let k = (t - 10.2) / 0.5;
+            if (0.0..5.0).contains(&k) && (t - 10.2) % 0.5 < 0.05 {
+                let w = 2.0 * std::f32::consts::PI * 2030.0 * t;
+                *v = (*v * 0.5 + 0.35 * w.sin() + 0.12 * (2.0 * w).sin()).clamp(-1.0, 1.0);
+            }
+        }
+        let p = profil(&x);
+        let e = ereignisse(&p, &TonSchwellen::default());
+        let piep: Vec<_> = e.iter().filter(|e| matches!(e.art, TonArt::Piep { .. })).collect();
+        assert_eq!(piep.len(), 1, "{e:?}");
+        assert!((piep[0].t_s - 10.2).abs() <= 0.11, "{e:?}");
+        assert!(
+            matches!(piep[0].art, TonArt::Piep { anzahl, hz } if anzahl >= 3 && (hz - 2030.0).abs() < 40.0),
+            "{e:?}"
+        );
+    }
+
     #[test]
     fn hupe_finden_knall_nicht() {
         let p = profil(&fahrt());
@@ -474,6 +677,17 @@ mod tests {
         // ein langer Ton ist kein Piep
         let p = profil(&mit_piep(2700.0, 1.5, 1.5));
         let e = ereignisse(&p, &TonSchwellen::default());
+        assert!(!e.iter().any(|e| matches!(e.art, TonArt::Piep { .. })), "{e:?}");
+        // drei laute, übersteuerte Stöße (Tür, Anlasser) sind breitbandig und kein Piep
+        let mut z = Zufall(0x5555_aaaa_1234_9876);
+        let mut x = fahrt();
+        for (i, v) in x.iter_mut().enumerate() {
+            let t = i as f32 / RATE as f32;
+            if (5.0..6.5).contains(&t) && (t - 5.0) % 0.5 < 0.06 {
+                *v = (z.naechster() * 1.5).clamp(-1.0, 1.0);
+            }
+        }
+        let e = ereignisse(&profil(&x), &TonSchwellen::default());
         assert!(!e.iter().any(|e| matches!(e.art, TonArt::Piep { .. })), "{e:?}");
         // Hupe und Rauschen sind kein Piep
         let p = profil(&fahrt());
