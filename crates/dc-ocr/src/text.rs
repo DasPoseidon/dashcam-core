@@ -28,9 +28,10 @@ const SEP: &str = r"\s*[:'=\-]{0,2}\s*";
 
 static KMH: LazyLock<Regex> =
     LazyLock::new(|| rx(r"(?i)(?<![\dOo.,:/])([\dOo](?: ?[\dOo]){0,2}(?: ?[.,] ?\d{1,2})?)\s*(?:k\s*[mw]\s*/?\s*h)"));
-/// Tempo in Meilen je Stunde („63MPH“, „63 mph“) – wird in km/h umgerechnet.
-static MPH: LazyLock<Regex> =
-    LazyLock::new(|| rx(r"(?i)(?<![\dOo.,:/])([\dOo](?: ?[\dOo]){0,2}(?: ?[.,] ?\d{1,2})?)\s*(?:m\s*p\s*h)\b"));
+/// Tempo in Meilen je Stunde („63MPH“, „63 mph“, OCR auch „MP/H“, „WPH“) – wird in km/h umgerechnet.
+static MPH: LazyLock<Regex> = LazyLock::new(|| {
+    rx(r"(?i)(?<![\dOo.,:/])([\dOo](?: ?[\dOo]){0,2}(?: ?[.,] ?\d{1,2})?)\s*(?:[mw]\s*/?\s*p\s*/?\s*h)(?![a-z])")
+});
 static PAAR: LazyLock<Regex> = LazyLock::new(|| rx(r"(?<![\d.])(\d{1,2}\.\d{4,})\s*[,;/]\s*(\d{1,3}\.\d{4,})(?!\d)"));
 static STRICH_IM_TEMPO: LazyLock<Regex> =
     LazyLock::new(|| rx(r"(?i)(?<![\d/])(\d{1,2}) ?[/|] ?(\d)(?=\s*k\s*[mw]\s*/?\s*h)"));
@@ -64,8 +65,10 @@ static KOORD: LazyLock<Vec<(Art, Regex)>> = LazyLock::new(|| {
 static N_EURO_ZIFFER: LazyLock<Regex> = LazyLock::new(|| rx(r"(?<=[\dSOo|!lI])[€£](?=[\dSOo|!lI:'])"));
 static N_EURO_ANFANG: LazyLock<Regex> = LazyLock::new(|| rx(r"(?<![A-Za-z])[€£](?=\s?[:']?\s?\d)"));
 static N_EURO_DOPPELT: LazyLock<Regex> = LazyLock::new(|| rx(r"(?<![A-Za-z])([NSEW])\s?[€£¢](?=\s?[:']?\s?\d)"));
+/// Viofo A139 zeigt den Dezimalpunkt als winzigen Mittelpunkt, den OCR je nach Version als „·“, „-“, „:“, „-:“, „—“,
+/// „~“, „=“ … liest, ebenso das Zeichen nach N/E („E-12:0715“): jedes Satzzeichen dazwischen gilt als Punkt.
 static N_PUNKT: LazyLock<Regex> =
-    LazyLock::new(|| rx(r"(?<![A-Za-z])([NSEW]\s?[:']?\s?\d{1,3})(?:\s*[._,·•∙⋅:\-]+\s*_?|\s+)(\d{4,})"));
+    LazyLock::new(|| rx(r"(?<![A-Za-z])([NSEW])\s?[^\w\s]{0,2}\s?(\d{1,3})(?:\s*[^\w\s]+\s*_?|\s*_+\s*|\s+)(\d{4,})"));
 static N_OHNE_PUNKT: LazyLock<Regex> = LazyLock::new(|| rx(r"(?<![A-Za-z])([NSEW])(\s?:\s?)(\d{5,9})(?![\d.,])"));
 static N_KENWOOD: LazyLock<Regex> = LazyLock::new(|| {
     rx(r#"(?<![A-Za-z"])([NSEW])\s?(\d{1,3})\s*(?:[°"]\s*|\s+)(\d{1,2})\s*[°'"]\s*(\d{1,2}(?:[.,]\d+)?)\s*["°]"#)
@@ -91,7 +94,7 @@ fn koordinaten_normalisieren(t: &str, region: &Region) -> String {
     let t = ersetzen(&N_EURO_ANFANG, &t, |_| "E".into());
     let t = ersetzen(&N_EURO_DOPPELT, &t, |c| g(c, 1).into());
     // breite Schrift „N52 .346501“, Mittelpunkt als Dezimalpunkt „N:49·6132“ → „N:49.6132“
-    let t = ersetzen(&N_PUNKT, &t, |c| format!("{}.{}", g(c, 1), g(c, 2)));
+    let t = ersetzen(&N_PUNKT, &t, |c| format!("{}{}.{}", g(c, 1), g(c, 2), g(c, 3)));
     // Dezimalpunkt gar nicht gelesen („N:496132 E:111291“): so teilen, dass der Wert in die Region fällt
     let t = ersetzen(&N_OHNE_PUNKT, &t, |c| {
         let (b, sep, z) = (g(c, 1), g(c, 2), g(c, 3));

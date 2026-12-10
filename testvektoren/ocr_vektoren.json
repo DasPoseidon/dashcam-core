@@ -203,6 +203,69 @@
    "lat": 50.2471,
    "lon": 12.0835,
    "zeit": null
+  },
+  {
+   "ein": "O12KM/H_ N:50-:2496 E-12:0715 MUSTERWAGEN VIOFOA139 11/04/2025",
+   "kmh": 12,
+   "lat": 50.2496,
+   "lon": 12.0715,
+   "zeit": null
+  },
+  {
+   "ein": "O28KM/H N:50—2492 E:12—0699 MUSTER WAGEN VIOFO A139 11/04/2025",
+   "kmh": 28,
+   "lat": 50.2492,
+   "lon": 12.0699,
+   "zeit": null
+  },
+  {
+   "ein": "O28KM/H N:50~2492 E:12=0699 MUSTER WAGEN VIOFO A139 11/04/2025",
+   "kmh": 28,
+   "lat": 50.2492,
+   "lon": 12.0699,
+   "zeit": null
+  },
+  {
+   "ein": "O28KM/H N=50'2492 E;12*0699 MUSTER WAGEN VIOFO A139 11/04/2025",
+   "kmh": 28,
+   "lat": 50.2492,
+   "lon": 12.0699,
+   "zeit": null
+  },
+  {
+   "ein": "023KM/H N.50:-2494 E.12 :0708 MUSTERWAGEN VIOFOA139 11/04/2025",
+   "kmh": 23,
+   "lat": 50.2494,
+   "lon": 12.0708,
+   "zeit": null
+  },
+  {
+   "ein": "O55 MP/H N51.50740 W0.12780",
+   "kmh": 88.5,
+   "lat": 51.5074,
+   "lon": -0.1278,
+   "zeit": null
+  },
+  {
+   "ein": "035MPH N:50.2471 E:12.0835 VIOFO A139 11/04/2025",
+   "kmh": 56.3,
+   "lat": 50.2471,
+   "lon": 12.0835,
+   "zeit": null
+  },
+  {
+   "ein": "000MPH 2025-04-11",
+   "kmh": 0,
+   "lat": null,
+   "lon": null,
+   "zeit": null
+  },
+  {
+   "ein": "072KM/H MPHX N:50.2471 E:12.0835",
+   "kmh": 72,
+   "lat": 50.2471,
+   "lon": 12.0835,
+   "zeit": null
   }
  ],
  "abstimmen": [
