@@ -42,6 +42,7 @@ static BUCHSTABE_AM_ENDE: LazyLock<Regex> = LazyLock::new(|| rx(&format!(r"(?i)[
 enum Art {
     Dms,
     DmsNach,
+    DmNach,
     Dm,
     Dez,
     Kompakt,
@@ -53,6 +54,8 @@ static KOORD: LazyLock<Vec<(Art, Regex)>> = LazyLock::new(|| {
         (Art::Dms, rx(&format!(r#"(?i)([NSEW]){SEP}(\d{{1,3}})\s*°\s*(\d{{1,2}})\s*'\s*(\d{{1,2}}(?:[.,]\d+)?)"#))),
         // Grad/Minuten/Sekunden, Buchstabe dahinter: 51°43'05.5"N
         (Art::DmsNach, rx(r#"(?i)(\d{1,3})\s*°\s*(\d{1,2})\s*'\s*(\d{1,2}(?:[.,]\d+)?)?\s*"?\s*([NSEW])"#)),
+        // Grad + Dezimalminuten, Buchstabe dahinter: 9°12.345'E,50°1.234'N (70mai; OCR auch „12. 345'E“)
+        (Art::DmNach, rx(r"(?i)(?<![\d.])(\d{1,3})(?:\s*°\s*|\s+)(\d{1,2}[.,] ?\d{2,})\s*'?\s*([NSEW])(?![A-Za-z])")),
         // Grad + Dezimalminuten: E9 13.3969 / N50 0.3335 (Transcend DrivePro)
         (Art::Dm, rx(&format!(r"(?i)([NSEW]){SEP}(\d{{1,3}})(?:\s*°\s*|\s+)(\d{{1,2}}[.,]\d{{2,}})"))),
         // Dezimalgrad: N:49.4855 E:11.0286 / N51.71820 E8.75410
@@ -179,6 +182,7 @@ fn wert(art: Art, c: &Captures<'_>, region: &Region) -> (String, f64) {
             let s = if g(c, 3).is_empty() { 0.0 } else { zahl(g(c, 3)) };
             (g(c, 4).to_uppercase(), ganz(g(c, 1)) + ganz(g(c, 2)) / 60.0 + s / 3600.0)
         }
+        Art::DmNach => (g(c, 3).to_uppercase(), ganz(g(c, 1)) + zahl(&g(c, 2).replace(' ', "")) / 60.0),
         Art::Dm => (g(c, 1).to_uppercase(), ganz(g(c, 2)) + zahl(g(c, 3)) / 60.0),
         Art::Dez => (g(c, 1).to_uppercase(), zahl(g(c, 2))),
         Art::Kompakt => {

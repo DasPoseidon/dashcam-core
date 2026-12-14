@@ -132,6 +132,17 @@ pub fn einordnen(pfad: &Path, schreibgeschuetzt: bool) -> Einordnung {
             return Einordnung::neu(s, g, format!("vantrue:{art}"));
         }
     }
+    // 70mai: <Art>JJJJMMTT-hhmmss-NNNNNN<Perspektive> (Ordner Normal/Event/Parking, auch flach kopiert erkennbar)
+    if let Some(art) = siebzigmai_art(&datei) {
+        let e = match art {
+            "EV" => Some(Sicherung::Gesichert),
+            "PA" => Some(Sicherung::Parkmodus),
+            _ => None,
+        };
+        if let Some(s) = e {
+            return Einordnung::neu(s, None, format!("70mai:{art}"));
+        }
+    }
     if schreibgeschuetzt {
         return Einordnung::neu(Sicherung::Gesichert, None, "schreibschutz");
     }
@@ -170,6 +181,22 @@ pub fn vantrue_art(stamm: &str) -> Option<char> {
         && einzeln(persp))
     .then(|| art.chars().next())
     .flatten()
+}
+
+/// Art einer 70mai-Datei aus dem Namen (`EV20261011-144610-000968F`): `NO` normal, `EV` Ereignis (G-Sensor oder
+/// Knopf), `PA` Parkmodus.
+pub fn siebzigmai_art(stamm: &str) -> Option<&str> {
+    let (art, rest) = (stamm.get(..2)?, stamm.get(2..)?);
+    let teile: Vec<&str> = rest.split('-').collect();
+    let [datum, zeit, nr] = teile[..] else { return None };
+    let ziffern = |t: &str, n: usize| t.len() == n && t.bytes().all(|b| b.is_ascii_digit());
+    let nr = nr.trim_end_matches(|c: char| c.is_ascii_uppercase());
+    (matches!(art, "NO" | "EV" | "PA")
+        && ziffern(datum, 8)
+        && ziffern(zeit, 6)
+        && nr.len() >= 4
+        && ziffern(nr, nr.len()))
+    .then_some(art)
 }
 
 /// Gesicherte Aufnahme (`beginn_s` bis `beginn_s + dauer_s`, Zeit wie aus dem Dateinamen) und Zeiten der Fotos
@@ -303,6 +330,12 @@ mod tests {
         assert_eq!(e("/ablage/20251202_110250_0626_N_B.MP4"), (Ungesichert, None));
         assert_eq!(e("/ablage/20251202_110250_0626_P_A.MP4"), (Parkmodus, None));
         assert_eq!(e("/sd/impact/x.MP4"), (Gesichert, Some(Grund::GSensor)));
+        // 70mai: am Namen, auch flach kopiert
+        assert_eq!(e("/ablage/EV20260325-091542-000123F.MP4"), (Gesichert, None));
+        assert_eq!(e("/ablage/PA20260325-091542-000124F.MP4"), (Parkmodus, None));
+        assert_eq!(e("/ablage/NO20260325-091542-000125R.MP4"), (Ungesichert, None));
+        assert_eq!(einordnen(Path::new("/ablage/EV20260325-091542-000123F.MP4"), false).merkmal, "70mai:EV");
+        assert_eq!(siebzigmai_art("EVENT-2026"), None);
         assert_eq!(vantrue_art("20251202_110250_0626_E_A"), Some('E'));
         assert_eq!(vantrue_art("2026_1127_161411_0129F"), None);
     }
