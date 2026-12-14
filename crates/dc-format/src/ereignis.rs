@@ -96,8 +96,10 @@ pub fn einordnen(pfad: &Path, schreibgeschuetzt: bool) -> Einordnung {
             "evt_rec" | "impact" => Some((Sicherung::Gesichert, Some(Grund::GSensor))),
             "event" | "events" | "emergency" | "emer" | "evt" => Some((Sicherung::Gesichert, None)),
             "manual_rec" | "manual" => Some((Sicherung::Gesichert, Some(Grund::Manuell))),
+            // 70mai: kurze Clips auf Knopfdruck bzw. Sprachbefehl
+            "vlog" => Some((Sicherung::Gesichert, Some(Grund::Manuell))),
             "sos_rec" | "sos" | "urgent" => Some((Sicherung::Gesichert, Some(Grund::Notfall))),
-            "parking_rec" | "parking" | "park" | "parked" | "motion_timelapse_rec" => {
+            "parking_rec" | "parking" | "park" | "parked" | "motion_timelapse_rec" | "lapse" => {
                 Some((Sicherung::Parkmodus, None))
             }
             "movie" | "normal" | "cont_rec" | "loop" | "video" | "dcim" | "recentclips" => None,
@@ -336,6 +338,10 @@ mod tests {
         assert_eq!(e("/ablage/NO20260325-091542-000125R.MP4"), (Ungesichert, None));
         assert_eq!(einordnen(Path::new("/ablage/EV20260325-091542-000123F.MP4"), false).merkmal, "70mai:EV");
         assert_eq!(siebzigmai_art("EVENT-2026"), None);
+        assert_eq!(e("/70MAI/Normal/Rear/NO20260325-091542-000125R.MP4"), (Ungesichert, None));
+        assert_eq!(e("/70MAI/Event/Front/EV20260325-091542-000126F.MP4"), (Gesichert, None));
+        assert_eq!(e("/70MAI/Lapse/Front/x.MP4"), (Parkmodus, None));
+        assert_eq!(e("/70MAI/Vlog/Front/x.MP4"), (Gesichert, Some(Grund::Manuell)));
         assert_eq!(vantrue_art("20251202_110250_0626_E_A"), Some('E'));
         assert_eq!(vantrue_art("2026_1127_161411_0129F"), None);
     }
