@@ -145,6 +145,11 @@ pub fn einordnen(pfad: &Path, schreibgeschuetzt: bool) -> Einordnung {
             return Einordnung::neu(s, None, format!("70mai:{art}"));
         }
     }
+    // Viofo: Parkaufnahmen tragen ein „P“ vor der Perspektive (`2026_1130_221503_0244PF`), auch außerhalb des
+    // Ordners `Parking` (flach kopiert); ein Ordner wie `RO` hat oben schon entschieden
+    if viofo_park(&datei) {
+        return Einordnung::neu(Sicherung::Parkmodus, None, "viofo:P");
+    }
     if schreibgeschuetzt {
         return Einordnung::neu(Sicherung::Gesichert, None, "schreibschutz");
     }
@@ -185,22 +190,36 @@ pub fn vantrue_art(stamm: &str) -> Option<char> {
     .flatten()
 }
 
+/// Viofo-Parkaufnahme am Namen: `JJJJ_MMTT_hhmmss_NNNN` und dann `P` vor dem Buchstaben der Perspektive.
+pub fn viofo_park(stamm: &str) -> bool {
+    let teile: Vec<&str> = stamm.split('_').collect();
+    let [jahr, tag, zeit, rest] = teile[..] else { return false };
+    let ziffern = |t: &str, n: usize| t.len() == n && t.bytes().all(|b| b.is_ascii_digit());
+    let nr = rest.trim_end_matches(|c: char| c.is_ascii_uppercase());
+    let art = &rest[nr.len()..];
+    ziffern(jahr, 4)
+        && ziffern(tag, 4)
+        && ziffern(zeit, 6)
+        && nr.len() >= 3
+        && ziffern(nr, nr.len())
+        && art.len() == 2
+        && art.starts_with('P')
+}
+
 /// Art einer 70mai-Datei aus dem Namen (`EV20261011-144610-000968F`): `NO` normal, `EV` Ereignis (G-Sensor oder
-/// Knopf), `PA` Parkmodus. Parkaufnahmen enden zudem auf `PF`/`PR` (Perspektive mit `P` davor) – die gelten immer
-/// als Parkmodus.
+/// Knopf), `PA` Parkmodus.
 pub fn siebzigmai_art(stamm: &str) -> Option<&str> {
     let (art, rest) = (stamm.get(..2)?, stamm.get(2..)?);
     let teile: Vec<&str> = rest.split('-').collect();
     let [datum, zeit, nr] = teile[..] else { return None };
     let ziffern = |t: &str, n: usize| t.len() == n && t.bytes().all(|b| b.is_ascii_digit());
-    let zahl = nr.trim_end_matches(|c: char| c.is_ascii_uppercase());
-    let park = nr[zahl.len()..].len() == 2 && nr[zahl.len()..].starts_with('P');
+    let nr = nr.trim_end_matches(|c: char| c.is_ascii_uppercase());
     (matches!(art, "NO" | "EV" | "PA")
         && ziffern(datum, 8)
         && ziffern(zeit, 6)
-        && zahl.len() >= 4
-        && ziffern(zahl, zahl.len()))
-    .then_some(if park { "PA" } else { art })
+        && nr.len() >= 4
+        && ziffern(nr, nr.len()))
+    .then_some(art)
 }
 
 /// Gesicherte Aufnahme (`beginn_s` bis `beginn_s + dauer_s`, Zeit wie aus dem Dateinamen) und Zeiten der Fotos
@@ -314,6 +333,11 @@ mod tests {
         assert_eq!(e("/media/VIOFO/DCIM/Movie/2026_1127_160211_0123F.MP4"), (Ungesichert, None));
         assert_eq!(e("/media/VIOFO/DCIM/Movie/RO/2026_1127_161411_0129F.MP4"), (Gesichert, None));
         assert_eq!(e("/media/VIOFO/DCIM/Parking/2026_1130_221503_0244F.MP4"), (Parkmodus, None));
+        // Viofo-Parkaufnahmen am Namen („P“ vor der Perspektive), auch flach kopiert; „RO“ geht vor
+        assert_eq!(e("/ablage/2026_1130_221503_0244PF.MP4"), (Parkmodus, None));
+        assert_eq!(einordnen(Path::new("/ablage/2026_1130_221503_0244PR.MP4"), false).merkmal, "viofo:P");
+        assert_eq!(e("/VIOFO/DCIM/Movie/RO/2026_1130_221503_0244PF.MP4").0, Gesichert);
+        assert_eq!(e("/ablage/2026_1130_221503_0244F.MP4"), (Ungesichert, None));
         assert_eq!(
             e("E:/TeslaCam/SentryClips/2026-11-30_22-15-03/2026-11-30_22-14-03-front.mp4"),
             (Gesichert, Some(Grund::ObjektErkannt))
@@ -339,9 +363,6 @@ mod tests {
         assert_eq!(e("/ablage/PA20260325-091542-000124F.MP4"), (Parkmodus, None));
         assert_eq!(e("/ablage/NO20260325-091542-000125R.MP4"), (Ungesichert, None));
         assert_eq!(einordnen(Path::new("/ablage/EV20260325-091542-000123F.MP4"), false).merkmal, "70mai:EV");
-        // Parkaufnahmen: Perspektive mit „P“ davor
-        assert_eq!(e("/70MAI/Parking/Front/PA20260325-091542-000127PF.MP4"), (Parkmodus, None));
-        assert_eq!(e("/ablage/NO20260325-091542-000127PR.MP4"), (Parkmodus, None));
         assert_eq!(siebzigmai_art("NO20260325-091542-000127F"), Some("NO"));
         assert_eq!(siebzigmai_art("EVENT-2026"), None);
         assert_eq!(e("/70MAI/Normal/Rear/NO20260325-091542-000125R.MP4"), (Ungesichert, None));
