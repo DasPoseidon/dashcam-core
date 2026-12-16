@@ -186,19 +186,21 @@ pub fn vantrue_art(stamm: &str) -> Option<char> {
 }
 
 /// Art einer 70mai-Datei aus dem Namen (`EV20261011-144610-000968F`): `NO` normal, `EV` Ereignis (G-Sensor oder
-/// Knopf), `PA` Parkmodus.
+/// Knopf), `PA` Parkmodus. Parkaufnahmen enden zudem auf `PF`/`PR` (Perspektive mit `P` davor) – die gelten immer
+/// als Parkmodus.
 pub fn siebzigmai_art(stamm: &str) -> Option<&str> {
     let (art, rest) = (stamm.get(..2)?, stamm.get(2..)?);
     let teile: Vec<&str> = rest.split('-').collect();
     let [datum, zeit, nr] = teile[..] else { return None };
     let ziffern = |t: &str, n: usize| t.len() == n && t.bytes().all(|b| b.is_ascii_digit());
-    let nr = nr.trim_end_matches(|c: char| c.is_ascii_uppercase());
+    let zahl = nr.trim_end_matches(|c: char| c.is_ascii_uppercase());
+    let park = nr[zahl.len()..].len() == 2 && nr[zahl.len()..].starts_with('P');
     (matches!(art, "NO" | "EV" | "PA")
         && ziffern(datum, 8)
         && ziffern(zeit, 6)
-        && nr.len() >= 4
-        && ziffern(nr, nr.len()))
-    .then_some(art)
+        && zahl.len() >= 4
+        && ziffern(zahl, zahl.len()))
+    .then_some(if park { "PA" } else { art })
 }
 
 /// Gesicherte Aufnahme (`beginn_s` bis `beginn_s + dauer_s`, Zeit wie aus dem Dateinamen) und Zeiten der Fotos
@@ -337,6 +339,10 @@ mod tests {
         assert_eq!(e("/ablage/PA20260325-091542-000124F.MP4"), (Parkmodus, None));
         assert_eq!(e("/ablage/NO20260325-091542-000125R.MP4"), (Ungesichert, None));
         assert_eq!(einordnen(Path::new("/ablage/EV20260325-091542-000123F.MP4"), false).merkmal, "70mai:EV");
+        // Parkaufnahmen: Perspektive mit „P“ davor
+        assert_eq!(e("/70MAI/Parking/Front/PA20260325-091542-000127PF.MP4"), (Parkmodus, None));
+        assert_eq!(e("/ablage/NO20260325-091542-000127PR.MP4"), (Parkmodus, None));
+        assert_eq!(siebzigmai_art("NO20260325-091542-000127F"), Some("NO"));
         assert_eq!(siebzigmai_art("EVENT-2026"), None);
         assert_eq!(e("/70MAI/Normal/Rear/NO20260325-091542-000125R.MP4"), (Ungesichert, None));
         assert_eq!(e("/70MAI/Event/Front/EV20260325-091542-000126F.MP4"), (Gesichert, None));

@@ -127,10 +127,11 @@ static TELE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[^a-z])tele([^a-
 static FRONT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"front|vorne").unwrap());
 static HECK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"rear|heck|hinten").unwrap());
 static INNEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"innen|interior|cabin").unwrap());
-static ENDBUCHSTABE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:[\s_-]|[0-9])([FRABICT])$").unwrap());
+static ENDBUCHSTABE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:[\s_-]|[0-9])P?([FRABICT])$").unwrap());
 
 /// Perspektive aus dem Dateinamen: per Wort (Front/Heck/Rear/Innen/Tele …) oder – bei Dashcam-Namen mit
-/// Zeitstempel – per Endbuchstabe (F/A = Front, R/B = Heck, I/C = Innen, T = Tele).
+/// Zeitstempel – per Endbuchstabe (F/A = Front, R/B = Heck, I/C = Innen, T = Tele; 70mai-Parkmodus mit `P` davor:
+/// `…000123PF`).
 pub fn erkenne_rolle(name: &str) -> Option<Rolle> {
     let b = basis_name(name);
     let klein = b.to_lowercase();
