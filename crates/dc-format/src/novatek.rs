@@ -206,6 +206,112 @@ pub fn block_lesen(b: &[u8]) -> Option<NovatekPunkt> {
     })
 }
 
+/// Größe eines geschriebenen Blocks (Bytes). Kameras schreiben meist 0x8000; die Leser brauchen nur den Anfang.
+pub const BLOCK_GROESSE: usize = 0x100;
+
+/// Dezimalgrad → `GGMM.MMMM` (Betrag).
+fn ggmm(grad: f64) -> f32 {
+    let a = grad.abs();
+    let g = a.trunc();
+    (g * 100.0 + (a - g) * 60.0) as f32
+}
+
+/// Einen Block im Aufbau der Viofo A119 V3 schreiben – Gegenstück zu [`block_lesen`], zum Einbetten in eigene
+/// Dateien (Zuschnitte). Ganzer Block ab dem Größenfeld (`<Größe> "free" "GPS "`), [`BLOCK_GROESSE`] Bytes. Ortszeit
+/// wird wie bei der A119 V3 mit vierstelligem Jahr geschrieben, UTC mit zweistelligem; die Beschleunigung fehlt.
+pub fn block_schreiben(p: &NovatekPunkt) -> Vec<u8> {
+    let mut b = vec![0u8; BLOCK_GROESSE];
+    b[..4].copy_from_slice(&(BLOCK_GROESSE as u32).to_be_bytes());
+    b[4..12].copy_from_slice(b"freeGPS ");
+    let z = &p.zeit;
+    let jahr = if z.ortszeit { z.jahr } else { z.jahr.saturating_sub(2000) };
+    for (i, w) in [z.stunde, z.minute, z.sekunde, jahr, z.monat, z.tag].into_iter().enumerate() {
+        b[0x10 + 4 * i..0x14 + 4 * i].copy_from_slice(&w.to_le_bytes());
+    }
+    b[0x28] = b'A';
+    b[0x29] = if p.lat < 0.0 { b'S' } else { b'N' };
+    b[0x2a] = if p.lon < 0.0 { b'W' } else { b'E' };
+    let knoten = (p.kmh / 1.852) as f32;
+    for (i, w) in [ggmm(p.lat), ggmm(p.lon), knoten, p.kurs as f32].into_iter().enumerate() {
+        b[0x2c + 4 * i..0x30 + 4 * i].copy_from_slice(&w.to_le_bytes());
+    }
+    b
+}
+
+/// Punkte als Blöcke mit `gps `-Index in eine MP4 einbetten (wie Viofo/Novatek-Kameras): Player überspringen beides,
+/// [`lesen`] und exiftool (`-ee`) finden sie. Je Punkt ein Block; die Leser zählen die Zeit ab dem ersten Punkt, er
+/// sollte also am Dateianfang liegen.
+///
+/// Die Mediendaten bleiben unberührt (die Positionen in `moov` gelten weiter): Blöcke und ein neues `moov` mit Index
+/// werden angehängt, erst danach wird das alte `moov` zu `free` – bricht es vorher ab, bleibt die Datei mit dem alten
+/// `moov` abspielbar. Lag `moov` vorn (`faststart`), steht es danach hinten. Gibt die Zahl der Blöcke zurück.
+pub fn einbetten(pfad: &std::path::Path, punkte: &[NovatekPunkt]) -> Result<usize, String> {
+    use std::io::{Seek, SeekFrom, Write};
+    if punkte.is_empty() {
+        return Ok(0);
+    }
+    let fehler = |e: &dyn std::fmt::Display| format!("{}: {e}", pfad.display());
+    let r = dc_io::Datei::oeffnen(pfad).map_err(|e| fehler(&e))?;
+    let laenge = r.laenge().map_err(|e| fehler(&e))?;
+    let oben = dc_mp4::boxen(&r, 0, laenge).map_err(|e| fehler(&e))?;
+    let mut moovs = oben.iter().filter(|b| b.ist(b"moov"));
+    let (Some(moov), None) = (moovs.next(), moovs.next()) else {
+        return Err(fehler(&"kein bzw. mehr als ein moov"));
+    };
+    if moov.inhalt != moov.start + 8 || oben.last().is_none_or(|b| b.ende != laenge) {
+        return Err(fehler(&"unerwarteter Aufbau (moov mit 64-Bit-Größe oder Rest am Dateiende)"));
+    }
+    if !oben.iter().any(|b| b.ist(b"mdat")) {
+        return Err(fehler(&"keine Mediendaten"));
+    }
+    if kind(&r, moov, b"gps ").map_err(|e| fehler(&e))?.is_some() {
+        return Err(fehler(&"hat schon einen GPS-Index"));
+    }
+    let inhalt = moov.lesen(&r).map_err(|e| fehler(&e))?;
+    drop(r);
+    let n = punkte.len();
+    // der Index kennt nur 32-Bit-Positionen
+    let erster = laenge;
+    let neues_moov = erster + (n * BLOCK_GROESSE) as u64;
+    let index_laenge = 16 + 8 * n;
+    let moov_laenge = 8 + inhalt.len() + index_laenge;
+    if neues_moov > u64::from(u32::MAX) || u32::try_from(moov_laenge).is_err() {
+        return Err(fehler(&"Datei zu groß für den GPS-Index (über 4 GB)"));
+    }
+    let mut daten = Vec::with_capacity(n * BLOCK_GROESSE + moov_laenge);
+    for p in punkte {
+        daten.extend(block_schreiben(p));
+    }
+    // der Index gleich hinter `mvhd`: exiftool ordnet ihn sonst dem zuletzt gelesenen Handler zu (bei libav das
+    // `mdir` in `udta`) und liest ihn dann nicht
+    let mvhd = inhalt
+        .get(..8)
+        .filter(|k| &k[4..8] == b"mvhd")
+        .map_or(0, |k| u32::from_be_bytes(k[..4].try_into().unwrap()) as usize)
+        .min(inhalt.len());
+    daten.extend((moov_laenge as u32).to_be_bytes());
+    daten.extend(b"moov");
+    daten.extend(&inhalt[..mvhd]);
+    daten.extend((index_laenge as u32).to_be_bytes());
+    daten.extend(b"gps ");
+    daten.extend(0u32.to_be_bytes());
+    daten.extend((n as u32).to_be_bytes());
+    for i in 0..n {
+        daten.extend(((erster as usize + i * BLOCK_GROESSE) as u32).to_be_bytes());
+        daten.extend((BLOCK_GROESSE as u32).to_be_bytes());
+    }
+    daten.extend(&inhalt[mvhd..]);
+    let mut f = std::fs::OpenOptions::new().write(true).open(pfad).map_err(|e| fehler(&e))?;
+    f.seek(SeekFrom::Start(erster)).map_err(|e| fehler(&e))?;
+    f.write_all(&daten).map_err(|e| fehler(&e))?;
+    f.sync_data().map_err(|e| fehler(&e))?;
+    // jetzt erst das alte moov aufgeben
+    f.seek(SeekFrom::Start(moov.start + 4)).map_err(|e| fehler(&e))?;
+    f.write_all(b"free").map_err(|e| fehler(&e))?;
+    f.sync_data().map_err(|e| fehler(&e))?;
+    Ok(n)
+}
+
 /// Lage der Blöcke laut `gps `-Index in `moov`; `None` ohne Index.
 pub fn index_lesen(r: &impl ReadAt, film: &Film) -> Ergebnis<Option<Vec<(u64, u64)>>> {
     let Some(gps) = kind(r, &film.moov, b"gps ")? else { return Ok(None) };
