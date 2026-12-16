@@ -122,13 +122,14 @@ fn natuerliche_sortierung() {
 }
 
 #[test]
-fn siebzigmai_parkmodus_perspektive() {
-    // 70mai: normale Aufnahmen auf F/R, Parkaufnahmen auf PF/PR
+fn parkmodus_perspektive() {
+    // Viofo: normale Aufnahmen auf F/R, Parkaufnahmen auf PF/PR; 70mai wie gehabt
     for (n, r) in [
+        ("2026_1130_221503_0244F.MP4", Rolle::Front),
+        ("2026_1130_221503_0244PF.MP4", Rolle::Front),
+        ("2026_1130_221503_0244PR.MP4", Rolle::Heck),
         ("NO20260927-091012-000625F.MP4", Rolle::Front),
         ("NO20260927-091012-000625R.MP4", Rolle::Heck),
-        ("PA20260927-231012-000626PF.MP4", Rolle::Front),
-        ("PA20260927-231012-000626PR.MP4", Rolle::Heck),
     ] {
         assert_eq!(erkenne_rolle(n), Some(r), "{n}");
     }
