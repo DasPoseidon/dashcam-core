@@ -70,8 +70,15 @@ static N_EURO_ANFANG: LazyLock<Regex> = LazyLock::new(|| rx(r"(?<![A-Za-z])[€�
 static N_EURO_DOPPELT: LazyLock<Regex> = LazyLock::new(|| rx(r"(?<![A-Za-z])([NSEW])\s?[€£¢](?=\s?[:']?\s?\d)"));
 /// Viofo A139 zeigt den Dezimalpunkt als winzigen Mittelpunkt, den OCR je nach Version als „·“, „-“, „:“, „-:“, „—“,
 /// „~“, „=“ … liest, ebenso das Zeichen nach N/E („E-10:2345“): jedes Satzzeichen dazwischen gilt als Punkt.
-static N_PUNKT: LazyLock<Regex> =
-    LazyLock::new(|| rx(r"(?<![A-Za-z])([NSEW])\s?[^\w\s]{0,2}\s?(\d{1,3})(?:\s*[^\w\s]+\s*_?|\s*_+\s*|\s+)(\d{4,})"));
+/// Ein Buchstabe mitten in einer Zahl („410E0 1110“, Zahlensalat aus der Erkennung) ist keine Himmelsrichtung.
+static N_PUNKT: LazyLock<Regex> = LazyLock::new(|| {
+    rx(r"(?<![A-Za-z0-9])([NSEW])\s?[^\w\s]{0,2}\s?(\d{1,3})(?:\s*[^\w\s]+\s*_?|\s*_+\s*|\s+)(\d{4,})")
+});
+/// „EG.543211“ (Viofo A119 Mini 2): die 6 direkt nach dem Buchstaben als „G“ gelesen.
+static N_G_SECHS: LazyLock<Regex> = LazyLock::new(|| rx(r"(?<![A-Za-z0-9])([NSEW])(\s?[:']?\s?)G(?=\s?[.,]\s?\d{3,})"));
+/// Schrägstrich in den Nachkommastellen („E:10.3456/78“, „E10.3467/8/9“): dünne Ziffer doppelt gelesen.
+static N_SCHRAEG: LazyLock<Regex> =
+    LazyLock::new(|| rx(r"(?<![A-Za-z0-9])([NSEW]\s?[:']?\s?\d{1,3}[.,]\d{2,})((?:/\d+)+)(?![.,]?\d)"));
 static N_OHNE_PUNKT: LazyLock<Regex> = LazyLock::new(|| rx(r"(?<![A-Za-z])([NSEW])(\s?:\s?)(\d{5,9})(?![\d.,])"));
 static N_KENWOOD: LazyLock<Regex> = LazyLock::new(|| {
     rx(r#"(?<![A-Za-z"])([NSEW])\s?(\d{1,3})\s*(?:[°"]\s*|\s+)(\d{1,2})\s*[°'"]\s*(\d{1,2}(?:[.,]\d+)?)\s*["°]"#)
@@ -97,7 +104,9 @@ fn koordinaten_normalisieren(t: &str, region: &Region) -> String {
     let t = ersetzen(&N_EURO_ANFANG, &t, |_| "E".into());
     let t = ersetzen(&N_EURO_DOPPELT, &t, |c| g(c, 1).into());
     // breite Schrift „N50 .123456“, Mittelpunkt als Dezimalpunkt „N:50·1234“ → „N:50.1234“
+    let t = ersetzen(&N_G_SECHS, &t, |c| format!("{}{}6", g(c, 1), g(c, 2)));
     let t = ersetzen(&N_PUNKT, &t, |c| format!("{}{}.{}", g(c, 1), g(c, 2), g(c, 3)));
+    let t = ersetzen(&N_SCHRAEG, &t, |c| format!("{}{}", g(c, 1), g(c, 2).replace('/', "")));
     // Dezimalpunkt gar nicht gelesen („N:501234 E:104321“): so teilen, dass der Wert in die Region fällt
     let t = ersetzen(&N_OHNE_PUNKT, &t, |c| {
         let (b, sep, z) = (g(c, 1), g(c, 2), g(c, 3));
