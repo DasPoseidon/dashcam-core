@@ -21,6 +21,7 @@ Zuschnittplanung, Gesichert-Erkennung, Fahrten und Ereignisse sind nutzbar.
 | `dc-format` | Tesla-SEI (H.264/HEVC), Novatek-GPS (freeGPS), gesichert? und warum (Ordner, Namen, Tesla `event.json`) |
 | `dc-ocr` | Tempo und Koordinaten aus OCR-Text von Einblendungen, Abstimmung, Bildaufbereitung |
 | `dc-analyse` | Fahrten und Aufnahmelücken, G-Kraft-Spitzen, starkes Bremsen, laute Stellen und Hupen aus dem Ton |
+| `dc-tempolimit` | Tempolimits aus OpenStreetMap: `maxspeed` und generische Limits (`DE:rural` …) lesen, der Spur zuordnen, Überschreitungen; mit Feature `netz` Abruf über die Overpass-API je Kartenzelle mit Zwischenspeicher (nur nach Zustimmung) |
 | `dc-cli` | Kommandozeile `dashcam` mit JSON-Ausgabe |
 
 Verhalten ist über **Testvektoren** in `testvektoren/` festgelegt (JSON: Eingabe → erwartetes Ergebnis).
