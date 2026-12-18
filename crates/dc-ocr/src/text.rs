@@ -55,7 +55,13 @@ static KOORD: LazyLock<Vec<(Art, Regex)>> = LazyLock::new(|| {
         // Grad/Minuten/Sekunden, Buchstabe dahinter: 52°18'47.5"N
         (Art::DmsNach, rx(r#"(?i)(\d{1,3})\s*°\s*(\d{1,2})\s*'\s*(\d{1,2}(?:[.,]\d+)?)?\s*"?\s*([NSEW])"#)),
         // Grad + Dezimalminuten, Buchstabe dahinter: 9°12.345'E,50°1.234'N (70mai; OCR auch „12. 345'E“)
-        (Art::DmNach, rx(r"(?i)(?<![\d.])(\d{1,3})(?:\s*°\s*|\s+)(\d{1,2}[.,] ?\d{2,})\s*'?\s*([NSEW])(?![A-Za-z])")),
+        // (folgt dem Buchstaben direkt eine Zahl, gehört er zur nächsten Angabe: „N 48° 12,5000' E 011° 34,2500'“)
+        (
+            Art::DmNach,
+            rx(
+                r"(?i)(?<![\d.])(\d{1,3})(?:\s*°\s*|\s+)(\d{1,2}[.,] ?\d{2,})\s*'?\s*([NSEW])(?![A-Za-z])(?!\s*[:']?\s*\d)",
+            ),
+        ),
         // Grad + Dezimalminuten: E8 27.4815 / N52 0.7142 (Transcend DrivePro)
         (Art::Dm, rx(&format!(r"(?i)([NSEW]){SEP}(\d{{1,3}})(?:\s*°\s*|\s+)(\d{{1,2}}[.,]\d{{2,}})"))),
         // Dezimalgrad: N:50.1234 E:10.4321 / N50.12340 E8.76540
