@@ -336,6 +336,48 @@
    "lat": 48.208333,
    "lon": 11.570833,
    "zeit": null
+  },
+  {
+   "ein": "OBOKM/H N:50.1111 E:10.2222 MEIN WAGEN HDR",
+   "kmh": 60.0,
+   "lat": 50.1111,
+   "lon": 10.2222,
+   "zeit": null
+  },
+  {
+   "ein": "S59KM/H N:50.1212 E:10.2323",
+   "kmh": 59.0,
+   "lat": 50.1212,
+   "lon": 10.2323,
+   "zeit": null
+  },
+  {
+   "ein": "E10.4545 N49.3434 TT4KM/H",
+   "kmh": 114.0,
+   "lat": 49.3434,
+   "lon": 10.4545,
+   "zeit": null
+  },
+  {
+   "ein": "AZDOME GS63H 12:34:56123.45KM/H N:48.56565 E: 9.67670",
+   "kmh": 123.45,
+   "lat": 48.56565,
+   "lon": 9.6767,
+   "zeit": null
+  },
+  {
+   "ein": "G900Pro E10.8989 N49.7878 1/7KM/ 4H",
+   "kmh": 17.0,
+   "lat": 49.7878,
+   "lon": 10.8989,
+   "zeit": null
+  },
+  {
+   "ein": "11KM/H  N48.121212  E9.345 e s e",
+   "kmh": 11.0,
+   "lat": null,
+   "lon": null,
+   "zeit": null
   }
  ],
  "abstimmen": [
@@ -363,6 +405,24 @@
     "kmh": 38.7,
     "lat": 50.4186,
     "lon": 7.93514
+   }
+  },
+  {
+   "ein": [
+    {
+     "kmh": 4.0,
+     "kmh_unsicher": true
+    },
+    {
+     "kmh": 4.0,
+     "kmh_unsicher": true
+    },
+    {
+     "kmh": 114.0
+    }
+   ],
+   "aus": {
+    "kmh": 114.0
    }
   }
  ],

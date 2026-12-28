@@ -14,7 +14,7 @@ pub mod schrift;
 mod text;
 mod zeit;
 
-pub use bild::{Aufbereitung, BEREICHE, Bereich, vorbereiten};
+pub use bild::{Aufbereitung, BEREICHE, BREIT_HOEHE, BREIT_STRECKUNG, Bereich, vorbereiten};
 pub use lesen::koordinaten_lesen;
 pub use text::{OCR_REGION, Region, auswerten, gesperrt_normalisieren};
 pub use zeit::{zeit, zeit_iso, zeit_kandidaten};
@@ -26,6 +26,9 @@ use serde::{Deserialize, Serialize};
 pub struct Lesung {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kmh: Option<f64>,
+    /// Ein Buchstabe klebte am Tempo („OBOKM/H“) – zählt in [`abstimmen`] nur, wenn keine Lesung sauber ist.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kmh_unsicher: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lat: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -67,7 +70,8 @@ pub fn abstimmen(lesungen: &[Lesung]) -> Lesung {
         beste
     }
     let mut aus = Lesung::default();
-    let kmh: Vec<f64> = lesungen.iter().filter_map(|l| l.kmh).collect();
+    let sauber = lesungen.iter().any(|l| l.kmh.is_some() && !l.kmh_unsicher);
+    let kmh: Vec<f64> = lesungen.iter().filter(|l| !(sauber && l.kmh_unsicher)).filter_map(|l| l.kmh).collect();
     if let Some((w, n)) = haeufigster(&kmh, |x| x.to_bits()) {
         aus.kmh = Some(if n >= 2 { w } else { kmh[0] });
     }

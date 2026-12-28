@@ -49,6 +49,9 @@ fn aufbereitung() {
     let mut px = [250, 250, 250, 255, 10, 10, 10, 255, 230, 180, 20, 255];
     vorbereiten(&mut px, Aufbereitung::Weiss);
     assert_eq!(px, [0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255]);
+    let mut px = [250, 250, 250, 255, 250, 250, 180, 255];
+    vorbereiten(&mut px, Aufbereitung::WeissBreit);
+    assert_eq!((px[0], px[4]), (0, 255));
     let mut px = [230, 180, 20, 255, 128, 128, 128, 255];
     vorbereiten(&mut px, Aufbereitung::Farbig);
     assert_eq!(&px[..3], [0, 0, 0]);

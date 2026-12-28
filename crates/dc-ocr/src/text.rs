@@ -26,15 +26,22 @@ pub(crate) fn rx(muster: &str) -> Regex {
 
 const SEP: &str = r"\s*[:'=\-]{0,2}\s*";
 
-static KMH: LazyLock<Regex> =
-    LazyLock::new(|| rx(r"(?i)(?<![\dOo.,:/])([\dOo](?: ?[\dOo]){0,2}(?: ?[.,] ?\d{1,2})?)\s*(?:k\s*[mw]\s*/?\s*h)"));
+static KMH: LazyLock<Regex> = LazyLock::new(|| {
+    rx(r"(?i)(?<![\dOo.,:/])([\dOo](?: ?[\dOo]){0,2}(?: ?[.,] ?\d{1,2})?)\s*(?:k\s*[mw]\s*/?\s*(?:4\s?)?h)")
+});
 /// Tempo in Meilen je Stunde („63MPH“, „63 mph“, OCR auch „MP/H“, „WPH“) – wird in km/h umgerechnet.
 static MPH: LazyLock<Regex> = LazyLock::new(|| {
     rx(r"(?i)(?<![\dOo.,:/])([\dOo](?: ?[\dOo]){0,2}(?: ?[.,] ?\d{1,2})?)\s*(?:[mw]\s*/?\s*p\s*/?\s*h)(?![a-z])")
 });
 static PAAR: LazyLock<Regex> = LazyLock::new(|| rx(r"(?<![\d.])(\d{1,2}\.\d{4,})\s*[,;/]\s*(\d{1,3}\.\d{4,})(?!\d)"));
 static STRICH_IM_TEMPO: LazyLock<Regex> =
-    LazyLock::new(|| rx(r"(?i)(?<![\d/])(\d{1,2}) ?[/|] ?(\d)(?=\s*k\s*[mw]\s*/?\s*h)"));
+    LazyLock::new(|| rx(r"(?i)(?<![\d/])(\d{1,2}) ?[/|] ?(\d)(?=\s*k\s*[mw]\s*/?\s*(?:4\s?)?h)"));
+/// AZDOME zeigt ab 100 km/h Uhrzeit und Tempo ohne Lücke („12:34:56123.45KM/H“).
+static ZEIT_AM_TEMPO: LazyLock<Regex> =
+    LazyLock::new(|| rx(r"(?i)(\d{2} ?: ?\d{2} ?: ?\d{2})(?=\d{2,3} ?[.,] ?\d{1,2}\s*k\s*[mw])"));
+/// Zeichenkette direkt vor dem Tempo, die mit einem Buchstaben endet („OB“ in „OBOKM/H“).
+static KLEBT: LazyLock<Regex> = LazyLock::new(|| rx(r"(?<![A-Za-z0-9])[A-Za-z0-9]*[A-Za-z]$"));
+const TEMPO_MAX: f64 = 300.0;
 static ERSTER_GRAD: LazyLock<Regex> = LazyLock::new(|| rx(r"(\d{1,3})\s*°"));
 static BUCHSTABE_AM_ENDE: LazyLock<Regex> = LazyLock::new(|| rx(&format!(r"(?i)[NSEW]{SEP}$")));
 
@@ -190,6 +197,18 @@ fn ganz(s: &str) -> f64 {
     s.parse::<u64>().map_or(f64::NAN, |x| x as f64)
 }
 
+/// Buchstaben, als die enge oder dünne Schrift Ziffern liest (nur direkt am Tempo).
+fn ziffer_am_tempo(c: char) -> char {
+    match c {
+        'O' | 'o' => '0',
+        'S' | 's' => '5',
+        'G' | 'B' => '6',
+        'Z' => '2',
+        'T' | 'I' | 'l' => '1',
+        x => x,
+    }
+}
+
 fn wert(art: Art, c: &Captures<'_>, region: &Region) -> (String, f64) {
     match art {
         Art::Dms => (g(c, 1).to_uppercase(), ganz(g(c, 2)) + ganz(g(c, 3)) / 60.0 + zahl(g(c, 4)) / 3600.0),
@@ -211,6 +230,7 @@ fn wert(art: Art, c: &Captures<'_>, region: &Region) -> (String, f64) {
 
 fn koordinaten(t: &str, region: &Region) -> (Option<f64>, Option<f64>) {
     let (mut lat, mut lon) = (None, None);
+    let (mut lat_stellen, mut lon_stellen) = (None, None);
     // Grad/Min/Sek: Buchstabe vor dem ersten „°“-Wert → Format „Buchstabe davor“, sonst „dahinter“
     let davor = match ERSTER_GRAD.find(t).ok().flatten() {
         Some(m) => BUCHSTABE_AM_ENDE.is_match(&t[..m.start()]).unwrap_or(false),
@@ -227,11 +247,24 @@ fn koordinaten(t: &str, region: &Region) -> (Option<f64>, Option<f64>) {
                 lat = Some(if seite == "S" { -v } else { v });
             } else if !ist_lat && lon.is_none() && v > 0.0 && v <= 180.0 {
                 lon = Some(if seite == "W" { -v } else { v });
+            } else {
+                continue;
+            }
+            if *art == Art::Dez {
+                let n = g(&c, 2).split(['.', ',']).nth(1).map_or(0, str::len);
+                if ist_lat { lat_stellen = Some(n) } else { lon_stellen = Some(n) }
             }
         }
         if lat.is_some() && lon.is_some() {
             break;
         }
+    }
+    // Eine Kamera zeigt beide mit gleich vielen Nachkommastellen – fehlen zwei oder mehr, ist der Wert abgeschnitten
+    // (Sonnenreflex auf der Einblendung: „N48.121212 E9.345“)
+    if let (Some(a), Some(b)) = (lat_stellen, lon_stellen)
+        && a.abs_diff(b) >= 2
+    {
+        return if a > b { (lat, None) } else { (None, lon) };
     }
     if (lat.is_none() || lon.is_none())
         && let Ok(Some(p)) = PAAR.captures(t)
@@ -269,6 +302,7 @@ pub fn auswerten(text: &str, region: &Region) -> Lesung {
     let t = koordinaten_normalisieren(&t, region);
     // „117KMH“ → „11/7KMH“ gelesen (dünne Ziffer als Strich) – sonst bliebe nur „7“
     let t = ersetzen(&STRICH_IM_TEMPO, &t, |c| format!("{}{}", g(c, 1), g(c, 2)));
+    let t = ersetzen(&ZEIT_AM_TEMPO, &t, |c| format!("{} ", g(c, 1)));
     let tempo = |m: &Captures| {
         let z: String =
             g(m, 1).chars().filter(|c| *c != ' ').map(|c| if c == 'O' || c == 'o' { '0' } else { c }).collect();
@@ -276,6 +310,18 @@ pub fn auswerten(text: &str, region: &Region) -> Lesung {
     };
     if let Ok(Some(m)) = KMH.captures(t.as_str()) {
         aus.kmh = tempo(&m);
+        // Buchstabe klebt am Tempo („OBOKM/H“ = 060, „TT4KM/H“ = 114): als Ziffer deuten, wenn es aufgeht
+        let start = m.get(1).map_or(0, |x| x.start());
+        if !g(&m, 1).contains(['.', ','])
+            && let Ok(Some(davor)) = KLEBT.find(&t[..start])
+        {
+            aus.kmh_unsicher = true;
+            let roh: String = format!("{}{}", davor.as_str(), g(&m, 1).replace(' ', ""));
+            let z: String = roh.chars().map(ziffer_am_tempo).collect();
+            if z.len() <= 3 && z.bytes().all(|b| b.is_ascii_digit()) && ganz(&z) <= TEMPO_MAX {
+                aus.kmh = Some(ganz(&z));
+            }
+        }
     } else if let Ok(Some(m)) = MPH.captures(t.as_str()) {
         aus.kmh = tempo(&m).map(|v| rund(v * 1.609_344, 1));
     }
